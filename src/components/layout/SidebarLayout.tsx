@@ -82,7 +82,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, permission: 'view:dashboard' },
   { id: 'driver', label: 'Driver Quick-Log', icon: Gauge, permission: 'view:fleet' },
   { id: 'fleet', label: 'Fleet & KM Monitoring', icon: Wrench, permission: 'view:fleet' },
-  { id: 'analytics', label: 'TCO & Cost / KM', icon: TrendingUp, permission: 'view:fleet' },
+  { id: 'analytics', label: 'TCO & Cost / KM', icon: TrendingUp, permission: 'view:analytics' },
   { id: 'tsrf', label: 'TSRF Logistics', icon: Calendar, permission: 'view:tsrf' },
   { id: 'procurement', label: 'PR Gatekeeper', icon: Shield, permission: 'view:procurement' },
   { id: 'reports', label: 'Reports', icon: Package, permission: 'view:reports' },
@@ -98,8 +98,8 @@ const SETTINGS_ITEMS: NavItem[] = [
     permission: 'view:maintenance_ref',
   },
   { id: 'history', label: 'Activity History', icon: History, permission: 'view:audit' },
-  { id: 'theme_editor', label: 'Theme Editor', icon: Paintbrush, permission: 'view:dashboard' },
-  { id: 'form_builder', label: 'Form Builder', icon: Copy, permission: 'manage:reference_data' },
+  { id: 'theme_editor', label: 'Theme Editor', icon: Paintbrush, permission: 'view:theme' },
+  { id: 'form_builder', label: 'Form Builder', icon: Copy, permission: 'view:forms' },
 ];
 
 // ─── Component ────────────────────────────────────────────────────────────────

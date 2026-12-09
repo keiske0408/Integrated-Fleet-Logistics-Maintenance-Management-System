@@ -880,7 +880,7 @@ function InnerApp() {
           <Route
             path={PAGE_ROUTES.analytics}
             element={
-              <ProtectedRoute permission="view:fleet">
+              <ProtectedRoute permission="view:analytics">
                 <AnalyticsPage />
               </ProtectedRoute>
             }
@@ -978,13 +978,20 @@ function InnerApp() {
           />
 
           {/* Theme Editor */}
-          <Route path={PAGE_ROUTES.theme_editor} element={<ThemeEditorPage />} />
+          <Route
+            path={PAGE_ROUTES.theme_editor}
+            element={
+              <ProtectedRoute permission="view:theme">
+                <ThemeEditorPage />
+              </ProtectedRoute>
+            }
+          />
 
           {/* Form Builder */}
           <Route
             path={`${PAGE_ROUTES.form_builder}/*`}
             element={
-              <ProtectedRoute permission="manage:reference_data">
+              <ProtectedRoute permission="view:forms">
                 <FormBuilderPage />
               </ProtectedRoute>
             }

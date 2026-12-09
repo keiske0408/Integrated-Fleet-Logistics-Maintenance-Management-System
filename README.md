@@ -50,6 +50,7 @@ A unified, full-stack digital platform designed to modernize and centralize vehi
 
 ## 📖 Architecture & Implementation Roadmap
 
+- **[Deployment and monitoring](../docs/PRODUCTION_OPERATIONS.md)** – Root Compose commands, existing database volume transition, and query performance checks.
 - **[Master Audit & Implementation Roadmap](docs/AUDIT_AND_IMPLEMENTATION_ROADMAP.md)** – Comprehensive multidisciplinary audit findings, prioritized update sequence (P0–P3), sprint-ready engineering tickets (FLEET-101 to FLEET-106), and strategic decisions.
 - **[Frontend Architecture Guide](ARCHITECTURE.md)** – Domain-driven feature slicing, component conventions, and permissions.
 - **[Project Context & Engineering Standards](PROJECT_CONTEXT.md)** – Coding rules, debugging discipline, single source of truth contracts, and update flow.

@@ -25,11 +25,19 @@ This comprehensive manual test script provides an end-to-end operational runbook
 
 ### 2.1 Start PostgreSQL Database
 
-Ensure local PostgreSQL is running and the database `FleetDB` exists. If using Docker:
+Ensure PostgreSQL is running and the database `FleetDB` exists. From the
+workspace root, configure `.env` as described in
+[Production operations](../../docs/PRODUCTION_OPERATIONS.md), then start only
+the database:
 
 ```powershell
-docker-compose up -d
+cd D:\Fleet
+docker compose up -d db
 ```
+
+For a backend running on the host, configure its `DATABASE_URL` to use
+`localhost:5433` and the credentials for this database. See the operations
+guide before changing an existing Docker stack or volume.
 
 ### 2.2 Start Backend API Service
 
@@ -587,6 +595,62 @@ Use these credentials for testing the various roles throughout the system. On th
 - **Expected Results:**
   - [ ] Field builder operates smoothly with instant reactive updates.
 
+### Test Case 8.1a: Dropdown Options and Conditional Rules
+
+1. Add a dropdown and another input field. Select the dropdown, open **Data &
+   Logic**, and enter options one per line. Use `value:Label` to give an option
+   a stored value different from its display label.
+2. Set **Visibility** to **Show only when** or **Hide when**, choose the other
+   field and a condition, and configure its typed match value. Choose **All
+   conditions** (default) or **Any condition** for multiple conditions.
+   **Always visible** removes the field's own visibility restriction; its
+   section and stage permissions still apply. Empty conditional groups cannot
+   be published. Requiredness and editability rules are configured separately.
+3. Preview the form and change the source field. **Show only when** hides the
+   target until its conditions match. **Hide when** does the inverse.
+4. Wait for autosave, reload the draft, and confirm the options and rule remain.
+   For `Is one of` and `Is not one of`, separate match values with commas.
+
+For the company example, expand **Section visibility rules** on **Project
+Details**, choose **Show only when**, then set **Entity / Equals / GVE**.
+Project Details must be hidden when Entity is blank or another company is
+selected, and visible for GVE. Choose the saved option value, not just its label.
+Available configured options display both. Conditions use strict typed
+comparisons: number `3` is not text `"3"`; unchecked checkbox is boolean `false`.
+
+The section condition applies to all of its fields. Do not copy it onto every
+field. Field visibility can only add further restrictions. Exact repetitions
+show **Remove redundant field visibility**, which preserves requiredness and
+editability effects. Hidden answers remain locally if shown again, but are
+omitted from new submissions and hidden-field edits. Existing stored hidden
+answers remain unchanged; editing or clearing them is rejected by the backend.
+
+Existing definitions retain **Legacy rules (visible by default)**. Legacy
+matching effects apply in order; "Visible when matched" never implied hiding on
+a non-match. In an editable draft, choose **Replace with** and explicitly click
+**Replace legacy visibility** to change behavior. Replacement copies visibility
+conditions into an All group and preserves requiredness/editability effects;
+review mixed legacy effects before publishing. Published/archived definitions
+and submissions pinned to them are not automatically converted.
+
+In preview, select a role and stage where the condition's source field is
+editable, then change its value to test the rule. A warning identifies sources
+that are hidden or read-only for the selected role and stage. Changing the
+preview role or stage resets preview answers. Stage permissions
+are the access boundary: a condition cannot reveal a field or grant editing
+rights that the stage denies. Use the saved option value, not its label, for
+dropdown conditions.
+
+Click **Test validation** to see a pass/fail result for visible fields. Changing
+an answer clears the previous result. Preview never creates a submission; server
+authorization, active lookup and other server-side checks still apply to actual
+submissions.
+
+The **Personal Data (PII)** setting identifies information such as names or
+email addresses. It excludes the field from reportable form data, even when
+**Expose in Reports** is selected. It does not encrypt submissions or replace
+stage and role access controls.
+
 ### Test Case 8.2: Workflow Stage Matrix & Transition Rules Designer
 
 - **Objective:** Verify stage permissions matrix and role-based transitions.
@@ -605,8 +669,9 @@ Use these credentials for testing the various roles throughout the system. On th
 - **Steps:**
   1. Click **"Preview Form"**.
   2. In the preview toolbar:
-     - Select Role: `Department Requester` | Stage: `Draft` -> Notice all fields editable.
-     - Select Role: `Department Requester` | Stage: `Dispatched` -> Notice fields are Read-Only; odometer hidden.
+     - Select a role and stage with explicit Editable permissions to test inputs.
+     - Select a stage with Read-Only or Hidden permissions and verify those
+       permissions still apply when visibility conditions match.
      - Select Role: `Logistics Officer` | Stage: `Department Endorsement` -> Notice allocation fields available.
 - **Expected Results:**
   - [ ] Form preview dynamically adapts field states based on selected role and stage.

@@ -35,6 +35,8 @@ import { resolveDraftSaveRequest } from '@/features/form-builder/draftPersistenc
 import { describeIntakeRevision } from '@/features/form-builder/PublishedTsrfForm';
 import { createEditorHistory, editorHistoryReducer } from '@/features/form-builder/editorHistory';
 import { formatFieldOptions, parseFieldOptions } from '@/features/form-builder/fieldConfiguration';
+import { getNodeState } from '@/features/form-builder/rules';
+import type { FormDefinition } from '@/features/form-builder/types';
 
 describe('TSRF form definition', () => {
   it('identifies retired and newly required fields before intake resubmission', () => {
@@ -88,6 +90,22 @@ describe('TSRF form definition', () => {
       { kind: 'workflow', action: 'changed', path: 'stages' },
       { kind: 'workflow', action: 'changed', path: 'transitions' },
     ]);
+  });
+
+  it('tracks section rule changes and rejects conditions that reference the same section', () => {
+    const definition = structuredClone(TSRF_V1);
+    const before = structuredClone(definition);
+    definition.sections[1].rules = [
+      { when: { field: 'projectName', operator: 'exists' }, show: false },
+    ];
+    expect(diffFormDefinitions(before, definition)).toContainEqual(
+      expect.objectContaining({ kind: 'section', action: 'changed', details: ['rules'] }),
+    );
+    expect(
+      validateFormDefinition(definition, new Set(['DEPARTMENTS', 'VEHICLE_TYPES', 'ENTITIES'])),
+    ).toContain(
+      `Section "${definition.sections[1].title}" rule must reference a field in another section.`,
+    );
   });
 
   it('reorders fields by keyboard action without moving them across sections', () => {
@@ -302,6 +320,100 @@ describe('TSRF form definition', () => {
         values,
       ),
     ).toEqual({ visible: true, required: true, enabled: true });
+  });
+
+  it('evaluates explicit All/Any visibility with typed values without changing legacy behavior', () => {
+    const conditions = [
+      { field: 'entity', operator: 'eq' as const, value: 'GVE' },
+      { field: 'count', operator: 'in' as const, value: [2, 3] },
+      { field: 'flag', operator: 'eq' as const, value: false },
+    ];
+    for (const entity of [undefined, '', 'OTHER', 'GVE']) {
+      expect(
+        getNodeState(
+          { visibility: { mode: 'show_when', match: 'all', conditions } },
+          { entity, count: 2, flag: false },
+        ).visible,
+      ).toBe(entity === 'GVE');
+    }
+    expect(
+      getNodeState(
+        { visibility: { mode: 'show_when', match: 'all', conditions } },
+        { entity: 'GVE', count: '2', flag: false },
+      ).visible,
+    ).toBe(false);
+    expect(
+      getNodeState(
+        { visibility: { mode: 'show_when', match: 'any', conditions } },
+        { entity: 'OTHER', count: 0, flag: false },
+      ).visible,
+    ).toBe(true);
+    expect(
+      getNodeState(
+        { visibility: { mode: 'hide_when', match: 'any', conditions } },
+        { entity: 'OTHER', count: 0, flag: false },
+      ).visible,
+    ).toBe(false);
+    expect(getNodeState({ rules: [{ when: conditions[0], show: true }] }, {}).visible).toBe(true);
+  });
+
+  it('round-trips explicit visibility through import and tracks it in version diffs', () => {
+    const before: FormDefinition = {
+      key: 'visibility',
+      name: 'Visibility',
+      version: 1,
+      status: 'draft',
+      sections: [
+        {
+          id: 'input',
+          title: 'Input',
+          fields: [
+            { id: 'entity', key: 'entity', type: 'text', label: 'Entity', section: 'input' },
+          ],
+        },
+        {
+          id: 'details',
+          title: 'Details',
+          fields: [
+            {
+              id: 'note',
+              key: 'note',
+              type: 'text',
+              label: 'Note',
+              section: 'details',
+              required: true,
+            },
+          ],
+        },
+      ],
+    };
+    const after = structuredClone(before);
+    after.sections[1].visibility = {
+      mode: 'show_when',
+      match: 'all',
+      conditions: [{ field: 'entity', operator: 'eq', value: 'GVE' }],
+    };
+    expect(parseFormDefinitionImport(JSON.stringify(after), new Set())).toEqual({
+      definition: after,
+      errors: [],
+    });
+    expect(diffFormDefinitions(before, after)).toContainEqual({
+      kind: 'section',
+      action: 'changed',
+      path: 'Details',
+      details: ['visibility'],
+    });
+    expect(validateFormValues(after, {})).toEqual([]);
+    expect(validateFormValues(after, { entity: 'GVE' })).toContain('Note is required.');
+    after.sections[1].rules = [{ when: { field: 'entity', operator: 'exists' }, show: true }];
+    expect(validateFormDefinition(after, new Set())).toContain(
+      'Section "Details" cannot mix visibility conditions with legacy visibility effects.',
+    );
+    after.sections[1].rules = [];
+    after.sections[1].visibility.conditions[0].field = 'note';
+    expect(validateFormDefinition(after, new Set())).toContain(
+      'Section "Details" visibility references an unavailable source field.',
+    );
   });
 
   it('accepts active driver entity lookup sources', () => {
@@ -962,4 +1074,3 @@ describe('TSRF form definition', () => {
     });
   });
 });
-

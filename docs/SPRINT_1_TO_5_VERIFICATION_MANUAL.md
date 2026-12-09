@@ -141,7 +141,8 @@ _Objective:_ Verify container configurations and GitHub Actions CI workflow.
 
 1. Inspect `.github/workflows/ci.yml` — validates `lint`, `tsc`, and `vitest` on every PR.
 2. Inspect `Dockerfile` (frontend multi-stage Nginx) and `Dockerfile` (backend Node Alpine).
-3. Verify `docker-compose.yml` runs both containers with environment links.
+3. Verify the workspace root's `docker-compose.yml` runs the services with
+   environment links. See [Production operations](../../docs/PRODUCTION_OPERATIONS.md).
 
 ---
 

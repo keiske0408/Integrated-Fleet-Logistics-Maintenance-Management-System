@@ -1,4 +1,5 @@
 import React from 'react';
+import { getNodeState } from './rules';
 import type { FormDefinition, FormField, FormValues } from './types';
 
 interface FormPrintViewProps {
@@ -100,12 +101,17 @@ function PrintField({
   labelSnapshots: FormPrintViewProps['labelSnapshots'];
 }) {
   const value = values[field.key];
+  if (!getNodeState(field, values).visible) return null;
   if (field.type === 'notice') {
     return <div className="form-print-notice">{field.content}</div>;
   }
   if (field.type === 'repeater') {
     const rows = Array.isArray(value) ? value : [];
-    const rowFields = field.rowFields ?? [];
+    const rowFields = (field.rowFields ?? []).filter((rowField) =>
+      rows.length === 0
+        ? getNodeState(rowField, values).visible
+        : rows.some((row) => getNodeState(rowField, { ...values, ...row }).visible),
+    );
     return (
       <section className="form-print-repeater" key={path}>
         <h3>{field.label}</h3>
@@ -122,12 +128,13 @@ function PrintField({
               <tr key={index}>
                 {rowFields.map((rowField) => (
                   <td key={rowField.key}>
-                    {formatPrintableFieldValue(
-                      rowField,
-                      row[rowField.key],
-                      `${path}[${index}].${rowField.key}`,
-                      labelSnapshots,
-                    )}
+                    {getNodeState(rowField, { ...values, ...row }).visible &&
+                      formatPrintableFieldValue(
+                        rowField,
+                        row[rowField.key],
+                        `${path}[${index}].${rowField.key}`,
+                        labelSnapshots,
+                      )}
                   </td>
                 ))}
               </tr>
@@ -204,23 +211,25 @@ export function FormPrintView({
           <strong>{isLate === undefined ? ' ' : isLate ? 'Late' : 'On time'}</strong>
         </div>
       </section>
-      {definition.sections.map((section) => (
-        <section className="form-print-section" key={section.id}>
-          <h2>{section.title}</h2>
-          {section.description && <p className="form-print-description">{section.description}</p>}
-          <div className="form-print-fields">
-            {section.fields.map((field) => (
-              <PrintField
-                key={field.id}
-                field={field}
-                values={values}
-                path={field.key}
-                labelSnapshots={labelSnapshots}
-              />
-            ))}
-          </div>
-        </section>
-      ))}
+      {definition.sections
+        .filter((section) => getNodeState(section, values).visible)
+        .map((section) => (
+          <section className="form-print-section" key={section.id}>
+            <h2>{section.title}</h2>
+            {section.description && <p className="form-print-description">{section.description}</p>}
+            <div className="form-print-fields">
+              {section.fields.map((field) => (
+                <PrintField
+                  key={field.id}
+                  field={field}
+                  values={values}
+                  path={field.key}
+                  labelSnapshots={labelSnapshots}
+                />
+              ))}
+            </div>
+          </section>
+        ))}
       <section
         className="form-print-approvals"
         aria-label="Finance and approval stamps and signatures"

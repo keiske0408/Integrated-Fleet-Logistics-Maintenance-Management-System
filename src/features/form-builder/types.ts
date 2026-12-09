@@ -28,6 +28,7 @@ export interface FormField {
   content?: string;
   width?: 'full' | 'half';
   rules?: import('./rules').FieldRule[];
+  visibility?: import('./rules').VisibilityCondition;
   rowFields?: FormField[];
   minRows?: number;
   maxRows?: number;
@@ -38,6 +39,8 @@ export interface FormSection {
   id: string;
   title: string;
   description?: string;
+  rules?: Array<Pick<import('./rules').FieldRule, 'when' | 'show'>>;
+  visibility?: import('./rules').VisibilityCondition;
   fields: FormField[];
 }
 

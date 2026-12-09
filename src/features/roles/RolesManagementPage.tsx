@@ -1034,9 +1034,18 @@ export function RolesManagementPage() {
                     {group.permissions.map((perm) => {
                       const isSelected = form.permissions.includes(perm);
                       return (
-                        <label
+                        <div
                           key={perm}
-                          className={`flex items-center gap-2.5 px-3 py-2.5 rounded-lg cursor-pointer transition-all hover:bg-muted/50 ${
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => togglePermission(perm)}
+                          onKeyDown={(e) => {
+                            if (e.key === ' ' || e.key === 'Enter') {
+                              e.preventDefault();
+                              togglePermission(perm);
+                            }
+                          }}
+                          className={`flex items-center gap-2.5 px-3 py-2.5 rounded-lg cursor-pointer transition-all hover:bg-muted/50 select-none ${
                             isSelected
                               ? 'bg-primary/5 border border-primary/20'
                               : 'border border-transparent'
@@ -1048,7 +1057,6 @@ export function RolesManagementPage() {
                                 ? 'bg-primary border-primary'
                                 : 'border-border bg-transparent'
                             }`}
-                            onClick={() => togglePermission(perm)}
                           >
                             {isSelected && (
                               <Check className="h-2.5 w-2.5 text-primary-foreground" />
@@ -1060,7 +1068,7 @@ export function RolesManagementPage() {
                             </p>
                             <p className="text-[10px] text-muted-foreground font-mono">{perm}</p>
                           </div>
-                        </label>
+                        </div>
                       );
                     })}
                   </div>

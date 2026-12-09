@@ -1,4 +1,5 @@
-import { getFieldState } from './rules';
+import { getNodeState } from './rules';
+import type { ConditionalNode, FieldRule } from './rules';
 import type {
   FormDefinition,
   FormField,
@@ -35,13 +36,78 @@ export function validateFormDefinition(
   const rootKeys = new Set(
     definition.sections.flatMap((section) => section.fields.map((field) => field.key)),
   );
+  const rootFields = definition.sections.flatMap((section) => section.fields);
+  const rootSources = new Map(rootFields.map((field) => [field.key, field]));
+  const validateVisibility = (
+    node: ConditionalNode,
+    owner: string,
+    sources: Map<string, FormField>,
+    excluded = new Set<string>(),
+  ) => {
+    const config = node.visibility;
+    if (config === undefined) return;
+    if (
+      !config ||
+      !['show_when', 'hide_when'].includes(config.mode) ||
+      !['all', 'any'].includes(config.match) ||
+      !Array.isArray(config.conditions) ||
+      config.conditions.length === 0
+    ) {
+      errors.push(`${owner} has an invalid visibility configuration.`);
+      return;
+    }
+    if (node.rules?.some((rule) => rule.show !== undefined))
+      errors.push(`${owner} cannot mix visibility conditions with legacy visibility effects.`);
+    config.conditions.forEach((condition) => {
+      const source = sources.get(condition.field);
+      if (!source || excluded.has(condition.field) || ['notice', 'repeater'].includes(source.type))
+        errors.push(`${owner} visibility references an unavailable source field.`);
+      if (!['eq', 'neq', 'in', 'not_in', 'exists'].includes(condition.operator))
+        errors.push(`${owner} visibility has an unsupported operator.`);
+      if (condition.operator === 'exists') return;
+      const value = condition.value;
+      const multiple = ['in', 'not_in'].includes(condition.operator);
+      const values = Array.isArray(value) ? value : [value];
+      if (
+        (multiple && (!Array.isArray(value) || value.length === 0)) ||
+        (!multiple && Array.isArray(value)) ||
+        values.some((item) =>
+          source?.type === 'number'
+            ? typeof item !== 'number' || !Number.isFinite(item)
+            : source?.type === 'checkbox'
+              ? multiple || typeof item !== 'boolean'
+              : typeof item !== 'string' || item.trim() === '',
+        )
+      )
+        errors.push(`${owner} visibility requires valid typed match values.`);
+    });
+  };
+  const validateRuleValue = (rule: FieldRule, owner: string) => {
+    const source = rootFields.find((field) => field.key === rule.when.field);
+    if (!source || rule.when.operator === 'exists') return;
+    const value = rule.when.value;
+    const multiple = ['in', 'not_in'].includes(rule.when.operator);
+    if (
+      source.type === 'number' &&
+      (multiple
+        ? !Array.isArray(value) ||
+          value.length === 0 ||
+          value.some((item) => typeof item !== 'number' || !Number.isFinite(item))
+        : typeof value !== 'number' || !Number.isFinite(value))
+    )
+      errors.push(`${owner} rule requires numeric match values.`);
+    if (source.type === 'checkbox' && (multiple || typeof value !== 'boolean'))
+      errors.push(`${owner} rule requires a checked or unchecked match value.`);
+  };
   const visit = (
     field: FormField,
     scope: string,
     keys: Set<string>,
     availableRuleKeys: Set<string>,
+    availableSources = rootSources,
   ) => {
     const scopedKey = `${scope}${field.key}`;
+    validateVisibility(field, `Field "${field.label}"`, availableSources, new Set([field.key]));
     if (!field.key.trim()) errors.push(`Field "${field.label}" is missing a key.`);
     else if (keys.has(scopedKey)) errors.push(`Field key "${scopedKey}" is duplicated.`);
     else keys.add(scopedKey);
@@ -94,6 +160,7 @@ export function validateFormDefinition(
       errors.push(`Field "${field.label}" references an unsupported entity.`);
     }
     field.rules?.forEach((rule) => {
+      validateRuleValue(rule, `Field "${field.label}"`);
       if (!availableRuleKeys.has(rule.when.field)) {
         errors.push(`Field "${field.label}" rule references unknown field "${rule.when.field}".`);
       }
@@ -108,16 +175,35 @@ export function validateFormDefinition(
     const rowFields = field.rowFields ?? [];
     const childKeys = new Set<string>();
     const rowRuleKeys = new Set([...rootKeys, ...rowFields.map((rowField) => rowField.key)]);
-    rowFields.forEach((rowField) => visit(rowField, `${scopedKey}.`, childKeys, rowRuleKeys));
+    const rowSources = new Map([
+      ...rootSources,
+      ...rowFields.map((item): [string, FormField] => [item.key, item]),
+    ]);
+    rowFields.forEach((rowField) =>
+      visit(rowField, `${scopedKey}.`, childKeys, rowRuleKeys, rowSources),
+    );
   };
 
   if (!definition.key.trim()) errors.push('Form key is required.');
   if (!definition.name.trim()) errors.push('Form name is required.');
   if (definition.sections.length === 0) errors.push('Add at least one section before publishing.');
   const keys = new Set<string>();
-  definition.sections.forEach((section) =>
-    section.fields.forEach((field) => visit(field, '', keys, rootKeys)),
-  );
+  definition.sections.forEach((section) => {
+    const ownKeys = new Set(section.fields.map((field) => field.key));
+    validateVisibility(section, `Section "${section.title}"`, rootSources, ownKeys);
+    section.rules?.forEach((rule) => {
+      const source = rootFields.find((field) => field.key === rule.when.field);
+      if (
+        !rootKeys.has(rule.when.field) ||
+        ownKeys.has(rule.when.field) ||
+        !source ||
+        ['notice', 'repeater'].includes(source.type)
+      )
+        errors.push(`Section "${section.title}" rule must reference a field in another section.`);
+      validateRuleValue(rule, `Section "${section.title}"`);
+    });
+    section.fields.forEach((field) => visit(field, '', keys, rootKeys));
+  });
   if (new TextEncoder().encode(JSON.stringify(definition)).byteLength > MAX_SCHEMA_BYTES) {
     errors.push('Form definition exceeds the 256 KB size limit.');
   }
@@ -192,9 +278,14 @@ export function validateFormWorkflow(workflow: FormWorkflow, fields: FormField[]
 
 export function validateFormValues(definition: FormDefinition, values: FormValues): string[] {
   const errors: string[] = [];
-  const validateFields = (fields: FormField[], source: FormValues, scope = '') => {
+  const validateFields = (
+    fields: FormField[],
+    source: FormValues,
+    scope = '',
+    ruleValues: FormValues = source,
+  ) => {
     fields.forEach((field) => {
-      const state = getFieldState(field.rules, source);
+      const state = getNodeState(field, ruleValues);
       if (!state.visible || field.type === 'notice') return;
       const value = source[field.key];
       const required = field.required || state.required;
@@ -208,7 +299,10 @@ export function validateFormValues(definition: FormDefinition, values: FormValue
         if (field.maxRows !== undefined && rows.length > field.maxRows)
           errors.push(`${scope}${field.label} allows at most ${field.maxRows} rows.`);
         rows.forEach((row, index) =>
-          validateFields(field.rowFields ?? [], row, `${field.label} row ${index + 1}: `),
+          validateFields(field.rowFields ?? [], row, `${field.label} row ${index + 1}: `, {
+            ...ruleValues,
+            ...row,
+          }),
         );
         return;
       }
@@ -225,7 +319,9 @@ export function validateFormValues(definition: FormDefinition, values: FormValue
       }
     });
   };
-  definition.sections.forEach((section) => validateFields(section.fields, values));
+  definition.sections.forEach((section) => {
+    if (getNodeState(section, values).visible) validateFields(section.fields, values);
+  });
   return errors;
 }
 

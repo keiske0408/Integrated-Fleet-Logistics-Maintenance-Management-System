@@ -20,7 +20,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { fieldRegistry } from './registry';
-import { getFieldState } from './rules';
+import { getNodeState } from './rules';
 import { validateFormValues } from './validation';
 import type { FormDefinition, FormField, FormValues } from './types';
 
@@ -32,16 +32,21 @@ const SECTION_ICONS: Record<string, React.ComponentType<{ className?: string }>>
   cargo: Package,
 };
 
-interface FormRendererProps {
+interface FormRendererOptions {
   submitDisabled?: boolean;
   onValuesChange?: (values: FormValues) => void;
   definition: FormDefinition;
   initialValues?: FormValues;
-  onSubmit: (values: FormValues) => void | Promise<void>;
   submitLabel?: string;
   fieldAccess?: Record<string, 'read' | 'edit'>;
   submitChangedFieldsOnly?: boolean;
 }
+
+type FormRendererProps = FormRendererOptions &
+  (
+    | { validationOnly: true; onSubmit?: never }
+    | { validationOnly?: false; onSubmit: (values: FormValues) => void | Promise<void> }
+  );
 
 function getInitialValues(definition: FormDefinition, initialValues: FormValues): FormValues {
   return definition.sections
@@ -49,7 +54,10 @@ function getInitialValues(definition: FormDefinition, initialValues: FormValues)
     .reduce<FormValues>(
       (values, field) => {
         if (field.type !== 'notice')
-          values[field.key] = initialValues[field.key] ?? field.defaultValue;
+          values[field.key] =
+            initialValues[field.key] ??
+            field.defaultValue ??
+            (field.type === 'checkbox' ? false : undefined);
         return values;
       },
       { ...initialValues },
@@ -64,15 +72,41 @@ function valuesEqual(left: unknown, right: unknown): boolean {
   return JSON.stringify(left) === JSON.stringify(right);
 }
 
+function visibleFormValues(
+  fields: FormField[],
+  values: FormValues,
+  ruleValues: FormValues = values,
+): FormValues {
+  const result: FormValues = {};
+  fields.forEach((field) => {
+    if (
+      field.type === 'notice' ||
+      !getNodeState(field, ruleValues).visible ||
+      !Object.prototype.hasOwnProperty.call(values, field.key)
+    )
+      return;
+    const value = values[field.key];
+    result[field.key] =
+      field.type === 'repeater' && Array.isArray(value)
+        ? value.map((row) =>
+            visibleFormValues(field.rowFields ?? [], row, { ...ruleValues, ...row }),
+          )
+        : value;
+  });
+  return result;
+}
+
 export function collectEditableFormChanges(
   fields: FormField[],
   initialValues: FormValues,
   values: FormValues,
   fieldAccess: Record<string, 'read' | 'edit'>,
   prefix = '',
+  ruleValues: FormValues = values,
 ): FormValues {
   const changes: FormValues = {};
   fields.forEach((field) => {
+    if (!getNodeState(field, ruleValues).visible || field.type === 'notice') return;
     const path = prefix ? `${prefix}.${field.key}` : field.key;
     const initialValue = initialValues[field.key];
     const value = values[field.key];
@@ -81,7 +115,9 @@ export function collectEditableFormChanges(
       const rows = Array.isArray(value) ? value : [];
       if (initialRows.length !== rows.length) {
         if (fieldAccess[path] === 'edit' && !valuesEqual(initialRows, rows))
-          changes[field.key] = value;
+          changes[field.key] = rows.map((row) =>
+            visibleFormValues(field.rowFields ?? [], row, { ...ruleValues, ...row }),
+          );
         return;
       }
       const rowChanges = rows.map((row, index) => {
@@ -98,6 +134,7 @@ export function collectEditableFormChanges(
           rowValues,
           fieldAccess,
           path,
+          { ...ruleValues, ...rowValues },
         );
       });
       if (rowChanges.some((row) => Object.keys(row).length > 0)) changes[field.key] = rowChanges;
@@ -130,8 +167,8 @@ function Field({
   path: string;
 }) {
   const renderer = fieldRegistry[field.type];
-  const state = getFieldState(field.rules, values);
-  const canEditStructure = fieldAccess ? fieldAccess[path] === 'edit' : true;
+  const state = getNodeState(field, values);
+  const canEditStructure = state.enabled && (fieldAccess ? fieldAccess[path] === 'edit' : true);
   if (!state.visible) return null;
   if (field.type === 'repeater') {
     const rows = Array.isArray(value) ? value : [];
@@ -187,7 +224,7 @@ function Field({
                     key={`${rowField.id}-${index}`}
                     field={rowField}
                     value={row[rowField.key]}
-                    values={row}
+                    values={{ ...values, ...row }}
                     fieldAccess={fieldAccess}
                     path={`${path}.${rowField.key}`}
                     onChange={(nextValue) =>
@@ -237,16 +274,17 @@ let vehicleFetchPromise: Promise<Array<{ value: string; label: string }>> | null
 let cachedDriverOptions: Array<{ value: string; label: string }> | null = null;
 let driverFetchPromise: Promise<Array<{ value: string; label: string }>> | null = null;
 
-export function FormRenderer({
-  submitDisabled = false,
-  onValuesChange,
-  definition,
-  initialValues = {},
-  onSubmit,
-  submitLabel = 'Submit Request',
-  fieldAccess,
-  submitChangedFieldsOnly = false,
-}: FormRendererProps) {
+export function FormRenderer(props: FormRendererProps) {
+  const {
+    submitDisabled = false,
+    onValuesChange,
+    definition,
+    initialValues = {},
+    submitLabel = 'Submit Request',
+    fieldAccess,
+    submitChangedFieldsOnly = false,
+    validationOnly = false,
+  } = props;
   const { getActiveItems } = useLov();
   const { currentUser } = useAuth();
   const { error: toastError, warning: toastWarning } = useToast();
@@ -260,6 +298,7 @@ export function FormRenderer({
   const [values, setValues] = useState<FormValues>(initialValuesSnapshot);
   const [validationErrors, setValidationErrors] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
+  const [validationTested, setValidationTested] = useState(false);
 
   useEffect(() => {
     onValuesChange?.(values);
@@ -286,7 +325,9 @@ export function FormRenderer({
               return response.json();
             })
             .then(
-              (vehicles: Array<{ id: string; plateNumber: string; model: string; status: string }>) => {
+              (
+                vehicles: Array<{ id: string; plateNumber: string; model: string; status: string }>,
+              ) => {
                 const options = vehicles
                   .filter((vehicle) => vehicle.status === 'active')
                   .map((vehicle) => ({
@@ -366,8 +407,11 @@ export function FormRenderer({
       };
     return resolvedField;
   };
-  const updateValue = (key: string, value: FormValues[string]) =>
+  const updateValue = (key: string, value: FormValues[string]) => {
     setValues((current) => ({ ...current, [key]: value }));
+    setValidationTested(false);
+    setValidationErrors([]);
+  };
 
   const resolvedDefinition: FormDefinition = {
     ...definition,
@@ -379,23 +423,30 @@ export function FormRenderer({
 
   const submitForm = async () => {
     if (submitting || submitDisabled) return;
-    const errors = validateFormValues(definition, values);
+    const errors = validateFormValues(resolvedDefinition, values);
     setValidationErrors(errors);
+    if (props.validationOnly) {
+      setValidationTested(true);
+      return;
+    }
     if (errors.length > 0) {
       toastError(errors[0] || 'Please complete all required fields.');
       return;
     }
     setSubmitting(true);
     try {
+      const visibleFields = definition.sections
+        .filter((section) => getNodeState(section, values).visible)
+        .flatMap((section) => section.fields);
       const submittedValues = submitChangedFieldsOnly
         ? collectEditableFormChanges(
-            definition.sections.flatMap((section) => section.fields),
+            visibleFields,
             initialValuesSnapshot,
             values,
             fieldAccess ?? {},
           )
-        : values;
-      await onSubmit(submittedValues);
+        : visibleFormValues(visibleFields, values);
+      await props.onSubmit(submittedValues);
       setValidationErrors([]);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Submission failed.';
@@ -408,6 +459,7 @@ export function FormRenderer({
 
   return (
     <form
+      noValidate={validationOnly}
       onSubmit={(event) => {
         event.preventDefault();
         void submitForm();
@@ -415,10 +467,15 @@ export function FormRenderer({
       className="w-full space-y-6"
     >
       {resolvedDefinition.sections.map((section) => {
+        if (section.fields.length === 0 || !getNodeState(section, values).visible) return null;
         const SectionIcon = SECTION_ICONS[section.id] || FileText;
         const isNoticeOnly = section.fields.every((f) => f.type === 'notice');
 
         if (isNoticeOnly) {
+          const visibleNotices = section.fields.filter(
+            (field) => getNodeState(field, values).visible,
+          );
+          if (visibleNotices.length === 0) return null;
           return (
             <div
               key={section.id}
@@ -431,7 +488,7 @@ export function FormRenderer({
                 <h4 className="text-sm font-bold text-foreground tracking-tight">
                   {section.title}
                 </h4>
-                {section.fields.map((field) => (
+                {visibleNotices.map((field) => (
                   <p key={field.id} className="text-xs text-muted-foreground leading-relaxed">
                     {field.content}
                   </p>
@@ -496,21 +553,29 @@ export function FormRenderer({
               <Info className="h-5 w-5" />
             )}
           </div>
-          <div className="space-y-0.5 text-xs">
+          <div className="space-y-0.5 text-xs" role={validationOnly ? 'status' : undefined}>
             {validationErrors.length > 0 ? (
               <>
                 <p className="font-semibold text-destructive">
                   {validationErrors.length === 1
-                    ? '1 required field needs attention'
-                    : `${validationErrors.length} required fields need attention`}
+                    ? '1 field needs attention'
+                    : `${validationErrors.length} fields need attention`}
                 </p>
                 <p className="text-muted-foreground">{validationErrors[0]}</p>
               </>
             ) : (
               <>
-                <p className="font-semibold text-foreground">Ready for Dispatch Submission</p>
+                <p className="font-semibold text-foreground">
+                  {validationOnly
+                    ? validationTested
+                      ? 'Validation passed'
+                      : 'Form preview'
+                    : 'Ready to submit'}
+                </p>
                 <p className="text-muted-foreground">
-                  Verify schedule, stops, and passenger/cargo manifest before submitting.
+                  {validationOnly
+                    ? 'Test visible fields without creating a submission. Server checks still apply to real submissions.'
+                    : 'Review your answers before submitting.'}
                 </p>
               </>
             )}
@@ -529,7 +594,7 @@ export function FormRenderer({
           ) : (
             <>
               <Send className="h-4 w-4" />
-              <span>{submitLabel}</span>
+              <span>{validationOnly ? 'Test validation' : submitLabel}</span>
             </>
           )}
         </Button>

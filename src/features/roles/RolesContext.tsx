@@ -23,6 +23,9 @@ export interface RoleDefinition {
 const DEFAULT_ALL_PERMISSIONS: Permission[] = [
   'view:dashboard',
   'view:fleet',
+  'view:analytics',
+  'view:theme',
+  'view:forms',
   'view:tsrf',
   'view:procurement',
   'view:maintenance_ref',
@@ -51,6 +54,7 @@ const DEFAULT_PERMISSION_GROUPS = [
     permissions: [
       'view:dashboard',
       'view:fleet',
+      'view:analytics',
       'view:tsrf',
       'view:procurement',
       'view:maintenance_ref',
@@ -58,6 +62,8 @@ const DEFAULT_PERMISSION_GROUPS = [
       'view:roles',
       'view:reports',
       'view:audit',
+      'view:theme',
+      'view:forms',
     ],
   },
   {
@@ -85,6 +91,9 @@ const DEFAULT_PERMISSION_GROUPS = [
 const DEFAULT_PERMISSION_LABELS: Record<string, string> = {
   'view:dashboard': 'View Dashboard',
   'view:fleet': 'View Fleet Module',
+  'view:analytics': 'View TCO & Cost / KM',
+  'view:theme': 'View Theme Editor',
+  'view:forms': 'View Form Builder',
   'view:tsrf': 'View TSRF Module',
   'view:procurement': 'View Procurement Module',
   'view:maintenance_ref': 'View Reference Data',

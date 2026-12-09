@@ -18,6 +18,7 @@ const FIELD_PROPERTIES: Array<keyof FormField> = [
   'content',
   'width',
   'rules',
+  'visibility',
   'minRows',
   'maxRows',
   'meta',
@@ -65,8 +66,8 @@ export function diffFormDefinitions(
     if (!next) {
       changes.push({ kind: 'section', action: 'removed', path: section.title });
     } else {
-      const details = (['title', 'description'] as const).filter(
-        (property) => section[property] !== next[property],
+      const details = (['title', 'description', 'rules', 'visibility'] as const).filter(
+        (property) => JSON.stringify(section[property]) !== JSON.stringify(next[property]),
       );
       if (details.length) {
         changes.push({
