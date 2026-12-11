@@ -12,8 +12,12 @@ export function toBackendRole(role: string | undefined): string {
     case 'department_requester':
     case 'driver':
     case 'approver':
+    case 'executive_approver':
     case 'auditor':
       return role;
+    case 'ce':
+    case 'chief_executive':
+      return 'executive_approver';
     default:
       return 'department_requester';
   }

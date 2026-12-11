@@ -1,6 +1,13 @@
 import { AbilityBuilder, createMongoAbility, MongoAbility } from '@casl/ability';
 
-export type Role = 'fleet_team' | 'procurement' | 'approver' | 'department_requester' | 'admin';
+export type Role =
+  | 'fleet_team'
+  | 'procurement'
+  | 'finance'
+  | 'approver'
+  | 'executive_approver'
+  | 'department_requester'
+  | 'admin';
 
 export type Action = 'manage' | 'create' | 'read' | 'update' | 'delete' | 'approve';
 
@@ -39,9 +46,16 @@ export function defineAbilityFor(user: AuthUser): AppAbility {
       break;
 
     case 'approver':
+    case 'executive_approver':
       can('read', 'all');
       can('approve', 'TSRFRequest');
       can('approve', 'RepairWorkOrder');
+      can('approve', 'PurchaseRequisition');
+      break;
+
+    case 'finance':
+      can('read', 'all');
+      can('approve', 'TSRFRequest');
       can('approve', 'PurchaseRequisition');
       break;
 
