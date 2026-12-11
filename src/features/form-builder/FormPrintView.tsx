@@ -1,5 +1,6 @@
 import React from 'react';
-import { getNodeState } from './rules';
+import { evaluateFormState } from './rules';
+import type { FormEvaluation } from './rules';
 import type { FormDefinition, FormField, FormValues } from './types';
 
 interface FormPrintViewProps {
@@ -80,6 +81,12 @@ export function formatPrintableFieldValue(
   snapshots: FormPrintViewProps['labelSnapshots'],
 ) {
   if (value === undefined || value === null || value === '') return ' ';
+  if (field.type === 'radio' && field.options?.length) {
+    const selected = String(value);
+    return field.options
+      .map((opt) => `${opt.value === selected ? '☑' : '☐'} ${opt.label}`)
+      .join('   ');
+  }
   const snapshot = snapshots[path];
   if (snapshot) return snapshot.label;
   const option = field.options?.find((candidate) => candidate.value === String(value));
@@ -94,23 +101,23 @@ function PrintField({
   values,
   path,
   labelSnapshots,
+  evaluation,
 }: {
   field: FormField;
   values: FormValues;
   path: string;
   labelSnapshots: FormPrintViewProps['labelSnapshots'];
+  evaluation: FormEvaluation;
 }) {
   const value = values[field.key];
-  if (!getNodeState(field, values).visible) return null;
+  if (!evaluation.fields[path]?.visible) return null;
   if (field.type === 'notice') {
     return <div className="form-print-notice">{field.content}</div>;
   }
   if (field.type === 'repeater') {
     const rows = Array.isArray(value) ? value : [];
     const rowFields = (field.rowFields ?? []).filter((rowField) =>
-      rows.length === 0
-        ? getNodeState(rowField, values).visible
-        : rows.some((row) => getNodeState(rowField, { ...values, ...row }).visible),
+      rows.some((_, index) => evaluation.fields[`${path}[${index}].${rowField.key}`]?.visible),
     );
     return (
       <section className="form-print-repeater" key={path}>
@@ -128,7 +135,7 @@ function PrintField({
               <tr key={index}>
                 {rowFields.map((rowField) => (
                   <td key={rowField.key}>
-                    {getNodeState(rowField, { ...values, ...row }).visible &&
+                    {evaluation.fields[`${path}[${index}].${rowField.key}`]?.visible &&
                       formatPrintableFieldValue(
                         rowField,
                         row[rowField.key],
@@ -147,6 +154,19 @@ function PrintField({
           </tbody>
         </table>
       </section>
+    );
+  }
+  if (field.type === 'signature') {
+    const sigStr = typeof value === 'string' ? value : '';
+    return (
+      <div className="form-print-field" key={path}>
+        <span>{field.label}</span>
+        {sigStr.startsWith('data:image/') ? (
+          <img src={sigStr} alt={field.label} style={{ maxHeight: 56, objectFit: 'contain' }} />
+        ) : (
+          <strong style={{ fontStyle: 'italic' }}>{sigStr || ' '}</strong>
+        )}
+      </div>
     );
   }
   return (
@@ -170,6 +190,7 @@ export function FormPrintView({
   currentResponsibleRoles = [],
   workflowEvents = [],
 }: FormPrintViewProps) {
+  const evaluation = evaluateFormState(definition, values);
   const responsibility = currentAssignee
     ? `${currentAssignee.name} (${displayStatus(currentAssignee.role)})`
     : currentResponsibleRoles.length
@@ -212,10 +233,21 @@ export function FormPrintView({
         </div>
       </section>
       {definition.sections
-        .filter((section) => getNodeState(section, values).visible)
+        .filter((section) => evaluation.sections[section.id].visible)
         .map((section) => (
-          <section className="form-print-section" key={section.id}>
-            <h2>{section.title}</h2>
+          <section
+            className="form-print-section"
+            key={section.id}
+            style={
+              section.styleVariant === 'shaded'
+                ? { backgroundColor: '#f1f5f9', borderColor: '#cbd5e1' }
+                : undefined
+            }
+          >
+            <h2>
+              {section.title}
+              {section.badgeText ? ` — ${section.badgeText}` : ''}
+            </h2>
             {section.description && <p className="form-print-description">{section.description}</p>}
             <div className="form-print-fields">
               {section.fields.map((field) => (
@@ -225,6 +257,7 @@ export function FormPrintView({
                   values={values}
                   path={field.key}
                   labelSnapshots={labelSnapshots}
+                  evaluation={evaluation}
                 />
               ))}
             </div>

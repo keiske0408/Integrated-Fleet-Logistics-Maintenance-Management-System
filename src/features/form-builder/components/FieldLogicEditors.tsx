@@ -5,8 +5,23 @@ import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { formatFieldOptions, parseFieldOptions } from '../fieldConfiguration';
 import type { FormOption } from '../fieldConfiguration';
-import { withoutVisibilityEffects } from '../rules';
-import type { ConditionalNode, FieldRule, RuleOperator, VisibilityCondition } from '../rules';
+import {
+  convertLegacyEffects,
+  hasLegacyEffects,
+  MAX_CONDITION_DEPTH,
+  normalizeRuleOperator,
+  requirementMode,
+  visibilityFingerprint,
+  withoutVisibilityEffects,
+} from '../rules';
+import type {
+  ConditionalNode,
+  ConditionGroup,
+  FieldRule,
+  RuleCondition,
+  RuleOperator,
+  VisibilityCondition,
+} from '../rules';
 import type { FormField } from '../types';
 
 export function FieldOptionsEditor({
@@ -108,15 +123,16 @@ export function ConditionalRulesEditor({
       )}
       {rules.length > 0 && !conditionsOnly && visibilityEffects && (
         <p className="text-[10px] text-muted-foreground">
-          {section ? 'Sections' : 'Fields'} are visible by default. These settings apply when the
-          condition matches.
+          A "Visible when matched" rule hides the target until a condition matches. Rules with only
+          "Hide when matched" effects leave it visible otherwise.
         </p>
       )}
       {rules.map((rule, index) => {
         const ruleId = `${id}-rule-${index}`;
         const valueId = `${ruleId}-${rule.when.operator}-${rule.when.field}`;
         const sourceField = sources.find((field) => field.key === rule.when.field);
-        const multiple = ['in', 'not_in'].includes(rule.when.operator);
+        const operator = normalizeRuleOperator(rule.when.operator);
+        const multiple = ['in', 'not_in'].includes(operator);
         const formatted = Array.isArray(rule.when.value)
           ? rule.when.value.join(', ')
           : String(rule.when.value ?? '');
@@ -171,6 +187,11 @@ export function ConditionalRulesEditor({
                     </option>
                   ))}
                 </Select>
+                {sourceField && (
+                  <p className="mt-1 text-[10px] text-muted-foreground">
+                    Saved field key: <code>{sourceField.key}</code>
+                  </p>
+                )}
               </div>
               <div>
                 <label
@@ -182,7 +203,7 @@ export function ConditionalRulesEditor({
                 <Select
                   id={`${ruleId}-operator`}
                   className="h-7 text-xs"
-                  value={rule.when.operator}
+                  value={operator}
                   onChange={(event) => {
                     const operator = event.target.value as RuleOperator;
                     const previous = rule.when.value;
@@ -199,6 +220,8 @@ export function ConditionalRulesEditor({
                   }}
                 >
                   <option value="exists">Has a value</option>
+                  <option value="is_empty">Is empty</option>
+                  <option value="is_not_empty">Is not empty</option>
                   <option value="eq">Equals</option>
                   <option value="neq">Does not equal</option>
                   {sourceField?.type !== 'checkbox' && <option value="in">Is one of</option>}
@@ -208,7 +231,7 @@ export function ConditionalRulesEditor({
                 </Select>
               </div>
             </div>
-            {rule.when.operator !== 'exists' && (
+            {!['exists', 'is_empty', 'is_not_empty'].includes(operator) && (
               <div>
                 <label
                   htmlFor={`${ruleId}-value`}
@@ -216,7 +239,39 @@ export function ConditionalRulesEditor({
                 >
                   Match Value
                 </label>
-                {conditionsOnly && !multiple && (sourceField?.options?.length ?? 0) > 0 ? (
+                {conditionsOnly && multiple && (sourceField?.options?.length ?? 0) > 0 ? (
+                  <select
+                    id={`${ruleId}-value`}
+                    multiple
+                    className="w-full rounded border border-input bg-background p-2"
+                    value={Array.isArray(rule.when.value) ? rule.when.value.map(String) : []}
+                    onChange={(event) =>
+                      update({
+                        when: {
+                          ...rule.when,
+                          value: Array.from(event.target.selectedOptions, (option) => option.value),
+                        },
+                      })
+                    }
+                  >
+                    {Array.isArray(rule.when.value) &&
+                      rule.when.value
+                        .filter(
+                          (value) =>
+                            !sourceField?.options?.some((option) => option.value === value),
+                        )
+                        .map((value) => (
+                          <option key={value} value={value}>
+                            Unavailable value: {value}
+                          </option>
+                        ))}
+                    {sourceField?.options?.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label} ({option.value})
+                      </option>
+                    ))}
+                  </select>
+                ) : conditionsOnly && !multiple && (sourceField?.options?.length ?? 0) > 0 ? (
                   <Select
                     id={`${ruleId}-value`}
                     className="h-7 text-xs"
@@ -326,8 +381,10 @@ export function ConditionalRulesEditor({
                       <input
                         type="checkbox"
                         className="rounded border-input text-primary"
-                        checked={rule.required ?? false}
-                        onChange={(event) => update({ required: event.target.checked })}
+                        checked={rule.required === true}
+                        onChange={(event) =>
+                          update({ required: event.target.checked ? true : undefined })
+                        }
                       />
                       Require when matched
                     </label>
@@ -335,10 +392,12 @@ export function ConditionalRulesEditor({
                       <input
                         type="checkbox"
                         className="rounded border-input text-primary"
-                        checked={rule.enabled !== false}
-                        onChange={(event) => update({ enabled: event.target.checked })}
+                        checked={rule.enabled === false}
+                        onChange={(event) =>
+                          update({ enabled: event.target.checked ? false : undefined })
+                        }
                       />
-                      Editable when matched
+                      Lock editing when matched
                     </label>
                   </>
                 )}
@@ -356,6 +415,104 @@ export function ConditionalRulesEditor({
           </div>
         );
       })}
+    </div>
+  );
+}
+
+export function ConditionGroupEditor({
+  id,
+  group,
+  sources,
+  onChange,
+  section = false,
+  depth = 0,
+}: {
+  id: string;
+  group: ConditionGroup;
+  sources: FormField[];
+  onChange: (group: ConditionGroup) => void;
+  section?: boolean;
+  depth?: number;
+}) {
+  const leaves = group.conditions.filter((item): item is RuleCondition => !('conditions' in item));
+  const groups = group.conditions.filter((item): item is ConditionGroup => 'conditions' in item);
+  return (
+    <div className="space-y-2">
+      <label htmlFor={`${id}-match`} className="block text-xs font-semibold">
+        Match conditions
+      </label>
+      <Select
+        id={`${id}-match`}
+        value={group.match}
+        onChange={(event) => {
+          if (event.target.value === 'all' || event.target.value === 'any')
+            onChange({ ...group, match: event.target.value });
+        }}
+      >
+        <option value="all">All conditions (AND)</option>
+        <option value="any">Any condition (OR)</option>
+      </Select>
+      <ConditionalRulesEditor
+        id={id}
+        rules={leaves.map((when) => ({ when }))}
+        sources={sources}
+        section={section}
+        conditionsOnly
+        onChange={(rules) =>
+          onChange({ ...group, conditions: [...rules.map((rule) => rule.when), ...groups] })
+        }
+      />
+      {groups.map((child, index) => (
+        <fieldset key={index} className="space-y-2 rounded border border-border p-3">
+          <legend className="px-1 text-xs">Nested condition group {index + 1}</legend>
+          <ConditionGroupEditor
+            id={`${id}-group-${index}`}
+            group={child}
+            sources={sources}
+            section={section}
+            depth={depth + 1}
+            onChange={(next) =>
+              onChange({
+                ...group,
+                conditions: [...leaves, ...groups.map((item, i) => (i === index ? next : item))],
+              })
+            }
+          />
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() =>
+              onChange({
+                ...group,
+                conditions: [...leaves, ...groups.filter((_, i) => i !== index)],
+              })
+            }
+          >
+            Remove group {index + 1}
+          </Button>
+        </fieldset>
+      ))}
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        disabled={depth >= MAX_CONDITION_DEPTH - 1 || !sources[0]}
+        onClick={() =>
+          onChange({
+            ...group,
+            conditions: [
+              ...group.conditions,
+              {
+                match: 'any',
+                conditions: sources[0] ? [{ field: sources[0].key, operator: 'is_not_empty' }] : [],
+              },
+            ],
+          })
+        }
+      >
+        Add AND/OR group
+      </Button>
     </div>
   );
 }
@@ -398,24 +555,11 @@ export function VisibilityEditor({
       rules: withoutVisibilityEffects(node.rules),
     });
   };
+  const fingerprint = visibilityFingerprint(node);
   const redundant =
-    inherited?.visibility &&
-    node.visibility &&
-    JSON.stringify(inherited.visibility) === JSON.stringify(node.visibility);
-  const legacyRedundant =
-    !inherited?.visibility &&
-    !node.visibility &&
-    node.rules?.some((rule) => rule.show !== undefined) &&
-    JSON.stringify(
-      node.rules
-        .filter((rule) => rule.show !== undefined)
-        .map(({ when, show }) => ({ when, show })),
-    ) ===
-      JSON.stringify(
-        inherited?.rules
-          ?.filter((rule) => rule.show !== undefined)
-          .map(({ when, show }) => ({ when, show })),
-      );
+    fingerprint !== undefined &&
+    inherited !== undefined &&
+    fingerprint === visibilityFingerprint(inherited);
   return (
     <div className="space-y-3">
       {!section && (
@@ -424,7 +568,7 @@ export function VisibilityEditor({
           restrictions.
         </p>
       )}
-      {(redundant || legacyRedundant) && (
+      {redundant && (
         <div className="rounded border border-border p-2 text-xs">
           This repeats the section's visibility condition.
           <Button
@@ -451,7 +595,7 @@ export function VisibilityEditor({
           if (mode === 'always' || mode === 'show_when' || mode === 'hide_when') setMode(mode);
         }}
       >
-        {legacy && <option value="legacy">Legacy rules (visible by default)</option>}
+        {legacy && <option value="legacy">Existing visibility rules</option>}
         <option value="always" disabled={legacy}>
           Always visible
         </option>
@@ -465,8 +609,9 @@ export function VisibilityEditor({
       {legacy && (
         <div className="space-y-2 rounded border border-border p-3 text-xs">
           <p>
-            Existing behavior is preserved. To change it, explicitly replace the visibility effects.
-            Requiredness and editability effects are kept. Replacement conditions use All.
+            Positive visibility rules hide the target until a condition matches. Replace them with
+            explicit Show only when / Hide when groups. Requiredness and editability effects are
+            kept. Replacement conditions use All.
           </p>
           <label htmlFor={`${id}-replacement`}>Replace with</label>
           <Select
@@ -489,49 +634,217 @@ export function VisibilityEditor({
       )}
       {node.visibility && !legacy && (
         <>
-          <label htmlFor={`${id}-visibility-match`} className="block text-xs font-semibold">
-            Match conditions
-          </label>
-          <Select
-            id={`${id}-visibility-match`}
-            value={node.visibility.match}
-            onChange={(event) => {
-              if (visibility && (event.target.value === 'all' || event.target.value === 'any'))
-                onChange({ visibility: { ...visibility, match: event.target.value } });
-            }}
-          >
-            <option value="all">All conditions</option>
-            <option value="any">Any condition</option>
-          </Select>
           <p className="text-xs text-muted-foreground">
             {node.visibility.mode === 'show_when'
               ? 'Hidden unless the conditions match.'
               : 'Visible unless the conditions match.'}
           </p>
-          <ConditionalRulesEditor
+          <ConditionGroupEditor
             id={`${id}-visibility`}
-            rules={node.visibility.conditions.map((when) => ({ when }))}
+            group={node.visibility}
             sources={sources}
             section={section}
-            conditionsOnly
-            onChange={(rules) => {
+            onChange={(group) => {
               if (visibility)
                 onChange({
-                  visibility: { ...visibility, conditions: rules.map((rule) => rule.when) },
+                  visibility: { ...visibility, ...group },
                 });
             }}
           />
         </>
       )}
-      {(legacy || !section) && (
+      {legacy && (
         <ConditionalRulesEditor
           id={`${id}-effects`}
           rules={node.rules ?? []}
           sources={sources}
           onChange={(rules) => onChange({ rules })}
           section={section}
-          visibilityEffects={legacy}
+          visibilityEffects
         />
+      )}
+      {!section && !legacy && hasLegacyEffects(node) && (
+        <LegacyEffectsPanel id={id} node={node} sources={sources} onChange={onChange} />
+      )}
+      {!section && (
+        <div className="space-y-2 border-t border-border pt-3">
+          <RequirementSelect
+            id={`${id}-requirement`}
+            node={node}
+            sources={sources}
+            onChange={onChange}
+          />
+          {node.requireWhen && (
+            <ConditionGroupEditor
+              id={`${id}-requireWhen`}
+              group={node.requireWhen}
+              sources={sources}
+              onChange={(group) => onChange({ requireWhen: group })}
+            />
+          )}
+        </div>
+      )}
+      {!section && (
+        <div className="space-y-2 border-t border-border pt-3">
+          <label className="flex items-center gap-2 text-xs">
+            <input
+              type="checkbox"
+              checked={node.editableWhen !== undefined}
+              onChange={(event) =>
+                onChange({ editableWhen: event.target.checked ? defaultGroup(sources) : undefined })
+              }
+            />
+            Restrict editing to when conditions match
+          </label>
+          <p className="text-[10px] text-muted-foreground">
+            Narrows stage access; it cannot grant editing. Who can edit at each stage is set in
+            Stage Field Access.
+          </p>
+          {node.editableWhen && (
+            <ConditionGroupEditor
+              id={`${id}-editableWhen`}
+              group={node.editableWhen}
+              sources={sources}
+              onChange={(group) => onChange({ editableWhen: group })}
+            />
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function defaultGroup(sources: FormField[]): ConditionGroup {
+  return {
+    match: 'all',
+    conditions: sources[0] ? [{ field: sources[0].key, operator: 'is_not_empty' }] : [],
+  };
+}
+
+/** Single control for requiredness: replaces the separate Required flag and requireWhen toggle. */
+export function RequirementSelect({
+  id,
+  node,
+  sources,
+  onChange,
+  hint,
+}: {
+  id: string;
+  node: ConditionalNode;
+  sources: FormField[];
+  onChange: (updates: ConditionalNode) => void;
+  hint?: string;
+}) {
+  const mode = requirementMode(node);
+  return (
+    <div className="space-y-1">
+      <label htmlFor={id} className="block text-xs font-semibold">
+        Required
+      </label>
+      <Select
+        id={id}
+        value={mode}
+        onChange={(event) => {
+          const next = event.target.value;
+          if (next === 'no') onChange({ required: false, requireWhen: undefined });
+          if (next === 'always') onChange({ required: true, requireWhen: undefined });
+          if (next === 'when')
+            onChange({ required: false, requireWhen: node.requireWhen ?? defaultGroup(sources) });
+        }}
+      >
+        <option value="no">Not required</option>
+        <option value="always">Always required</option>
+        <option value="when">Required only when conditions match</option>
+      </Select>
+      <p className="text-[10px] text-muted-foreground">
+        {hint ?? 'Checked only while the field is visible and editable for the current stage.'}
+      </p>
+    </div>
+  );
+}
+
+const OPERATOR_TEXT: Record<string, string> = {
+  eq: 'equals',
+  neq: 'does not equal',
+  in: 'is one of',
+  not_in: 'is not one of',
+  exists: 'has a value',
+  is_not_empty: 'is not empty',
+  is_empty: 'is empty',
+};
+
+function LegacyEffectsPanel({
+  id,
+  node,
+  sources,
+  onChange,
+}: {
+  id: string;
+  node: ConditionalNode;
+  sources: FormField[];
+  onChange: (updates: ConditionalNode) => void;
+}) {
+  const conversion = convertLegacyEffects(node);
+  const labelFor = (key: string) => sources.find((field) => field.key === key)?.label ?? key;
+  return (
+    <div
+      className="space-y-2 rounded border border-amber-500/40 bg-amber-500/5 p-3 text-xs"
+      aria-labelledby={`${id}-legacy-title`}
+    >
+      <p id={`${id}-legacy-title`} className="font-semibold">
+        Legacy requiredness and editability rules
+      </p>
+      <ul className="list-disc space-y-1 pl-4">
+        {(node.rules ?? []).map((rule, index) => {
+          const value = Array.isArray(rule.when.value)
+            ? rule.when.value.join(', ')
+            : rule.when.value;
+          const effects = [
+            rule.required === true && 'required',
+            rule.required === false && 'optional',
+            rule.enabled === false && 'locked',
+            rule.enabled === true && 'editable (no effect)',
+          ]
+            .filter(Boolean)
+            .join(', ');
+          return (
+            <li key={index}>
+              When {labelFor(rule.when.field)}{' '}
+              {OPERATOR_TEXT[normalizeRuleOperator(rule.when.operator)] ?? rule.when.operator}
+              {value !== undefined && value !== '' ? ` ${String(value)}` : ''} →{' '}
+              {effects || 'no effect'}
+            </li>
+          );
+        })}
+      </ul>
+      {conversion.ok ? (
+        <>
+          <p className="text-muted-foreground">
+            These rules are replaced by the Required and Restrict editing controls below. Converting
+            keeps the same behaviour.
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => onChange(conversion.updates)}
+          >
+            Convert to Required / Editable conditions
+          </Button>
+        </>
+      ) : (
+        <>
+          <p className="text-destructive">{conversion.reason}</p>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="text-destructive"
+            onClick={() => onChange({ rules: undefined })}
+          >
+            Remove legacy rules
+          </Button>
+        </>
       )}
     </div>
   );

@@ -14,11 +14,16 @@ const FIELD_PROPERTIES: Array<keyof FormField> = [
   'placeholder',
   'defaultValue',
   'options',
+  'choiceLayout',
+  'calculation',
+  'autoFillFrom',
   'dataSource',
   'content',
   'width',
   'rules',
   'visibility',
+  'requireWhen',
+  'editableWhen',
   'minRows',
   'maxRows',
   'meta',
@@ -66,9 +71,17 @@ export function diffFormDefinitions(
     if (!next) {
       changes.push({ kind: 'section', action: 'removed', path: section.title });
     } else {
-      const details = (['title', 'description', 'rules', 'visibility'] as const).filter(
-        (property) => JSON.stringify(section[property]) !== JSON.stringify(next[property]),
-      );
+      const details = (
+        [
+          'title',
+          'description',
+          'rules',
+          'visibility',
+          'columnSpan',
+          'styleVariant',
+          'badgeText',
+        ] as const
+      ).filter((property) => JSON.stringify(section[property]) !== JSON.stringify(next[property]));
       if (details.length) {
         changes.push({
           kind: 'section',

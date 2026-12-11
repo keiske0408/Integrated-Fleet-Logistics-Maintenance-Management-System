@@ -35,10 +35,135 @@ import { resolveDraftSaveRequest } from '@/features/form-builder/draftPersistenc
 import { describeIntakeRevision } from '@/features/form-builder/PublishedTsrfForm';
 import { createEditorHistory, editorHistoryReducer } from '@/features/form-builder/editorHistory';
 import { formatFieldOptions, parseFieldOptions } from '@/features/form-builder/fieldConfiguration';
-import { getNodeState } from '@/features/form-builder/rules';
+import { evaluateFormState, getNodeState, sectionAccessKey } from '@/features/form-builder/rules';
 import type { FormDefinition } from '@/features/form-builder/types';
 
 describe('TSRF form definition', () => {
+  it('resolves nested groups, section inheritance and stage ceilings in one evaluation', () => {
+    const schema: FormDefinition = {
+      key: 'pipeline',
+      name: 'Pipeline',
+      status: 'draft',
+      version: 1,
+      sections: [
+        {
+          id: 'input',
+          title: 'Input',
+          fields: [
+            { id: 'entity', key: 'select_1', type: 'text', label: 'Entity', section: 'input' },
+            { id: 'urgent', key: 'urgent', type: 'checkbox', label: 'Urgent', section: 'input' },
+          ],
+        },
+        {
+          id: 'details',
+          title: 'Project Details',
+          visibility: {
+            mode: 'show_when',
+            match: 'all',
+            conditions: [
+              { field: 'select_1', operator: 'in', value: ['GVE', 'GVI'] },
+              {
+                match: 'any',
+                conditions: [
+                  { field: 'urgent', operator: 'eq', value: true },
+                  { field: 'reference', operator: 'is_empty' },
+                ],
+              },
+            ],
+          },
+          fields: [
+            {
+              id: 'purpose',
+              key: 'purpose',
+              label: 'Purpose',
+              type: 'text',
+              section: 'details',
+              required: true,
+              rules: [{ when: { field: 'select_1', operator: 'is_not_empty' }, enabled: true }],
+            },
+          ],
+        },
+      ],
+    };
+    const permissions = { select_1: 'edit', urgent: 'edit', purpose: 'edit' } as const;
+    for (const entity of [null, undefined, '', 'OTHER']) {
+      const state = evaluateFormState(schema, { select_1: entity }, permissions);
+      expect(state.fields.purpose).toMatchObject({
+        visible: false,
+        required: false,
+        enabled: false,
+      });
+      expect(state.errors).toEqual([]);
+    }
+    const matched = evaluateFormState(schema, { select_1: 'GVI' }, permissions);
+    expect(matched.errors).toEqual([{ path: 'purpose', message: 'Purpose is required.' }]);
+    expect(
+      evaluateFormState(schema, { select_1: 'GVE', reference: 'R', urgent: false }, permissions)
+        .fields.purpose.visible,
+    ).toBe(false);
+    const readOnly = evaluateFormState(
+      schema,
+      { select_1: 'GVE' },
+      { ...permissions, purpose: 'read' },
+    );
+    expect(readOnly.fields.purpose).toMatchObject({
+      visible: true,
+      enabled: false,
+      required: false,
+    });
+    expect(readOnly.errors).toEqual([]);
+    const denied = evaluateFormState(
+      schema,
+      { select_1: 'GVE', purpose: 'not sent' },
+      { ...permissions, [sectionAccessKey('details')]: 'hidden' },
+    );
+    expect(denied.fields.purpose.visible).toBe(false);
+    expect(denied.submissionValues).not.toHaveProperty('purpose');
+    expect(denied.fields.purpose.trace).toContainEqual({
+      layer: 'parent',
+      message: 'Parent is hidden; descendants are hidden.',
+    });
+    expect(validateFormDefinition(schema, new Set())).toContain(
+      'Section "Project Details" visibility references an unavailable source field.',
+    );
+    schema.sections[0].fields.push({
+      id: 'reference',
+      key: 'reference',
+      type: 'text',
+      label: 'Reference',
+      section: 'input',
+    });
+    expect(validateFormDefinition(schema, new Set())).toEqual([]);
+    expect(parseFormDefinitionImport(JSON.stringify(schema), new Set()).definition).toEqual(schema);
+  });
+
+  it('treats positive legacy rules as an allowlist and evaluates conditional requiredness and editability', () => {
+    const when = { field: 'entity', operator: 'eq' as const, value: 'GVE' };
+    const node = {
+      required: true,
+      rules: [{ when, show: true }],
+      requireWhen: {
+        match: 'all' as const,
+        conditions: [{ field: 'reference', operator: 'is_empty' as const }],
+      },
+      editableWhen: {
+        match: 'any' as const,
+        conditions: [{ field: 'locked', operator: 'neq' as const, value: true }],
+      },
+    };
+    for (const entity of [undefined, null, '', 'OTHER'])
+      expect(getNodeState(node, { entity }).visible).toBe(false);
+    expect(getNodeState(node, { entity: 'GVE' })).toMatchObject({
+      visible: true,
+      required: true,
+      enabled: true,
+    });
+    expect(getNodeState(node, { entity: 'GVE', reference: 'REF', locked: true })).toMatchObject({
+      visible: true,
+      required: false,
+      enabled: false,
+    });
+  });
   it('identifies retired and newly required fields before intake resubmission', () => {
     const next = structuredClone(TSRF_V1);
     next.sections[1].fields = next.sections[1].fields.filter(
@@ -322,7 +447,7 @@ describe('TSRF form definition', () => {
     ).toEqual({ visible: true, required: true, enabled: true });
   });
 
-  it('evaluates explicit All/Any visibility with typed values without changing legacy behavior', () => {
+  it('evaluates explicit All/Any visibility and hides unmatched positive visibility rules', () => {
     const conditions = [
       { field: 'entity', operator: 'eq' as const, value: 'GVE' },
       { field: 'count', operator: 'in' as const, value: [2, 3] },
@@ -354,7 +479,7 @@ describe('TSRF form definition', () => {
         { entity: 'OTHER', count: 0, flag: false },
       ).visible,
     ).toBe(false);
-    expect(getNodeState({ rules: [{ when: conditions[0], show: true }] }, {}).visible).toBe(true);
+    expect(getNodeState({ rules: [{ when: conditions[0], show: true }] }, {}).visible).toBe(false);
   });
 
   it('round-trips explicit visibility through import and tracks it in version diffs', () => {
@@ -410,7 +535,7 @@ describe('TSRF form definition', () => {
       'Section "Details" cannot mix visibility conditions with legacy visibility effects.',
     );
     after.sections[1].rules = [];
-    after.sections[1].visibility.conditions[0].field = 'note';
+    after.sections[1].visibility.conditions = [{ field: 'note', operator: 'exists' }];
     expect(validateFormDefinition(after, new Set())).toContain(
       'Section "Details" visibility references an unavailable source field.',
     );
@@ -690,7 +815,7 @@ describe('TSRF form definition', () => {
     );
   });
 
-  it('rejects rules with missing field references and required fields hidden without defaults', () => {
+  it('rejects missing references but permits required fields that can be hidden', () => {
     const invalid = structuredClone(TSRF_V1);
     const projectName = invalid.sections[1].fields.find((field) => field.key === 'projectName')!;
     projectName.required = true;
@@ -705,7 +830,6 @@ describe('TSRF form definition', () => {
     ).toEqual(
       expect.arrayContaining([
         'Field "Project Name" rule references unknown field "missing_field".',
-        'Required field "Project Name" is hidden by a rule and has no default.',
       ]),
     );
   });

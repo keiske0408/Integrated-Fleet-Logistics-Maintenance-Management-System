@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React, { useState } from 'react';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ConditionalRulesEditor,
@@ -14,6 +14,65 @@ import type { ConditionalNode, FieldRule } from '../src/features/form-builder/ru
 afterEach(cleanup);
 
 describe('form field logic editors', () => {
+  it('authors nested AND/OR groups and saves multiple option values instead of labels', () => {
+    const changed = vi.fn();
+    const sources: FormField[] = [
+      {
+        id: 'entity',
+        key: 'select_1',
+        type: 'select',
+        label: 'Entity',
+        section: 'input',
+        options: [
+          { value: 'GVE', label: 'Company One' },
+          { value: 'GVI', label: 'Company Two' },
+        ],
+      },
+    ];
+    function Editor() {
+      const [node, setNode] = useState<ConditionalNode>({
+        visibility: {
+          mode: 'show_when',
+          match: 'all',
+          conditions: [{ field: 'select_1', operator: 'exists' }],
+        },
+      });
+      return (
+        <VisibilityEditor
+          id="details"
+          node={node}
+          sources={sources}
+          section
+          onChange={(updates) => {
+            const next = { ...node, ...updates };
+            changed(next);
+            setNode(next);
+          }}
+        />
+      );
+    }
+    render(<Editor />);
+    fireEvent.change(screen.getByLabelText('Condition'), { target: { value: 'in' } });
+    const values = screen.getByLabelText('Match Value') as HTMLSelectElement;
+    for (const option of Array.from(values.options)) option.selected = true;
+    fireEvent.change(values);
+    fireEvent.click(screen.getByRole('button', { name: 'Add AND/OR group' }));
+    const group = screen.getByRole('group', { name: 'Nested condition group 1' });
+    fireEvent.change(within(group).getByLabelText('Condition'), { target: { value: 'is_empty' } });
+    expect(changed).toHaveBeenLastCalledWith({
+      visibility: {
+        mode: 'show_when',
+        match: 'all',
+        conditions: [
+          { field: 'select_1', operator: 'in', value: ['GVE', 'GVI'] },
+          {
+            match: 'any',
+            conditions: [{ field: 'select_1', operator: 'is_empty', value: undefined }],
+          },
+        ],
+      },
+    });
+  });
   it('explicitly converts legacy visibility, keeps other effects and uses saved option values', () => {
     const changed = vi.fn();
     const sources: FormField[] = [

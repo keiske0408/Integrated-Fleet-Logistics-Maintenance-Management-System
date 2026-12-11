@@ -42,7 +42,8 @@ import { useLov } from '@/features/lov';
 import { useAuth } from '@/features/auth/AuthContext';
 import { apiFetch } from '@/lib/api';
 import { validateFormDefinition, validateFormWorkflow, pruneWorkflowForFields } from './validation';
-import { projectFormForRoleStage } from './preview';
+import { stagePermissionsForRole } from './preview';
+import { conditionLeaves, requirementMode, sectionAccessKey } from './rules';
 import type {
   FieldType,
   FormDefinition,
@@ -58,7 +59,11 @@ import { diffFormDefinitions, diffFormWorkflows } from './versionDiff';
 import { resolveDraftSaveRequest } from './draftPersistence';
 import { createEditorHistory, editorHistoryReducer } from './editorHistory';
 import { FieldPaletteSidebar, PALETTE, PALETTE_META } from './components/FieldPaletteSidebar';
-import { VisibilityEditor, FieldOptionsEditor } from './components/FieldLogicEditors';
+import {
+  VisibilityEditor,
+  FieldOptionsEditor,
+  RequirementSelect,
+} from './components/FieldLogicEditors';
 import { FormBuilderModals } from './components/FormBuilderModals';
 import { WorkflowStageMatrix, WORKFLOW_ROLES } from './components/WorkflowStageMatrix';
 import { StageFieldAccessMatrix } from './components/StageFieldAccessMatrix';
@@ -592,19 +597,19 @@ export function FormBuilderPage() {
             {
               from: 'draft',
               to: 'submitted',
-              roles: ['driver', 'department_requester', 'superadmin'],
+              roles: ['driver', 'department_requester', 'admin'],
               action: 'Submit',
             },
             {
               from: 'submitted',
               to: 'approved',
-              roles: ['fleet_manager', 'superadmin'],
+              roles: ['fleet_manager', 'admin'],
               action: 'Approve',
             },
             {
               from: 'approved',
               to: 'completed',
-              roles: ['logistics_officer', 'fleet_manager', 'superadmin'],
+              roles: ['logistics_officer', 'fleet_manager', 'admin'],
               action: 'Complete',
             },
           ],
@@ -654,19 +659,19 @@ export function FormBuilderPage() {
             {
               from: 'draft',
               to: 'submitted',
-              roles: ['department_requester', 'superadmin'],
+              roles: ['department_requester', 'admin'],
               action: 'Submit',
             },
             {
               from: 'submitted',
               to: 'approved',
-              roles: ['approver', 'department_head', 'superadmin'],
+              roles: ['approver', 'admin'],
               action: 'Approve',
             },
             {
               from: 'approved',
               to: 'completed',
-              roles: ['logistics_officer', 'superadmin'],
+              roles: ['logistics_officer', 'admin'],
               action: 'Complete',
             },
           ],
@@ -839,7 +844,7 @@ export function FormBuilderPage() {
   );
   const [isBulkStageMode, setIsBulkStageMode] = useState(false);
   const [bulkSelectedStageIds, setBulkSelectedStageIds] = useState<string[]>([]);
-  const { lists, getActiveItems } = useLov();
+  const { lists, getActiveItems, getAttributes } = useLov();
   const { currentUser } = useAuth();
   const fields = useMemo(
     () => definition.sections.flatMap((section) => section.fields),
@@ -850,7 +855,11 @@ export function FormBuilderPage() {
     [fields, selectedId],
   );
   const selectedRuleCount =
-    (selectedField?.rules?.length ?? 0) + (selectedField?.visibility?.conditions.length ?? 0);
+    (selectedField?.rules?.length ?? 0) +
+    [selectedField?.visibility, selectedField?.requireWhen, selectedField?.editableWhen].reduce(
+      (count, group) => count + (group ? conditionLeaves(group).length : 0),
+      0,
+    );
   const conditionSources = useMemo(
     () =>
       fields.map((field) => {
@@ -863,7 +872,14 @@ export function FormBuilderPage() {
       }),
     [fields, getActiveItems],
   );
-  const permissionFields = useMemo(() => flattenPermissionFields(fields), [fields]);
+  const permissionFields = useMemo(
+    () =>
+      definition.sections.flatMap((section) => [
+        { key: sectionAccessKey(section.id), label: `Section: ${section.title}` },
+        ...flattenPermissionFields(section.fields),
+      ]),
+    [definition.sections],
+  );
   const selectedPermissionStage = useMemo(
     () => workflow.stages.find((stage) => stage.id === permissionStageId) ?? workflow.stages[0],
     [workflow.stages, permissionStageId],
@@ -872,8 +888,18 @@ export function FormBuilderPage() {
     if (!preview || !selectedPermissionStage) {
       return { definition, fieldAccess: {} };
     }
-    return projectFormForRoleStage(definition, selectedPermissionStage, permissionRole);
-  }, [preview, definition, selectedPermissionStage, permissionRole]);
+    // Mirror live intake and the backend: unset fields default to editable at the initial stage.
+    const defaultField = selectedPermissionStage.id === workflow.initialStage ? 'edit' : undefined;
+    return {
+      definition,
+      fieldAccess: stagePermissionsForRole(
+        definition,
+        selectedPermissionStage,
+        permissionRole,
+        defaultField,
+      ),
+    };
+  }, [preview, definition, selectedPermissionStage, permissionRole, workflow.initialStage]);
   const previewUnavailableSources = useMemo(() => {
     if (!preview) return [];
     const sources = new Set<string>();
@@ -897,15 +923,20 @@ export function FormBuilderPage() {
     const collect = (items: FormField[], prefix = '') =>
       items.forEach((field) => {
         field.rules?.forEach((rule) => sources.add(resolveSource(rule.when.field, prefix)));
-        field.visibility?.conditions.forEach((condition) =>
-          sources.add(resolveSource(condition.field, prefix)),
+        [field.visibility, field.requireWhen, field.editableWhen].forEach(
+          (group) =>
+            group &&
+            conditionLeaves(group).forEach((condition) =>
+              sources.add(resolveSource(condition.field, prefix)),
+            ),
         );
         const path = prefix ? `${prefix}.${field.key}` : field.key;
         collect(field.rowFields ?? [], path);
       });
     previewProjection.definition.sections.forEach((section) => {
       section.rules?.forEach((rule) => sources.add(rule.when.field));
-      section.visibility?.conditions.forEach((condition) => sources.add(condition.field));
+      if (section.visibility)
+        conditionLeaves(section.visibility).forEach((condition) => sources.add(condition.field));
       collect(section.fields);
     });
     return [...sources]
@@ -1245,7 +1276,11 @@ export function FormBuilderPage() {
     });
     const updatedDefinition = { ...definition, sections: updatedSections };
     const allRemainingFields = updatedSections.flatMap((s) => s.fields);
-    const pruned = pruneWorkflowForFields(workflow, allRemainingFields);
+    const pruned = pruneWorkflowForFields(
+      workflow,
+      allRemainingFields,
+      updatedSections.map((section) => section.id),
+    );
     autosaveErrorRevisionRef.current = null;
     setEditRevision((revision) => revision + 1);
     dispatchEditorHistory({
@@ -1259,14 +1294,22 @@ export function FormBuilderPage() {
   };
 
   const publish = async (bypassRetireCheck = false, acknowledgeRestrictedStages: string[] = []) => {
-    const pruned = pruneWorkflowForFields(workflow, fields);
+    const pruned = pruneWorkflowForFields(
+      workflow,
+      fields,
+      definition.sections.map((section) => section.id),
+    );
     const activeWorkflow = pruned.workflow;
     if (pruned.modified) {
       setWorkflow(activeWorkflow);
     }
     const errors = [
       ...validateFormDefinition(definition, new Set(lists.map((list) => list.code))),
-      ...validateFormWorkflow(activeWorkflow, fields),
+      ...validateFormWorkflow(
+        activeWorkflow,
+        fields,
+        definition.sections.map((section) => section.id),
+      ),
     ];
     if (errors.length) {
       toastWarning(errors.join(' '));
@@ -1634,7 +1677,9 @@ export function FormBuilderPage() {
       section: sectionId || 'trip-details',
       width: 'half',
       required: false,
-      ...(type === 'select' ? { options: [{ value: 'option_1', label: 'Option 1' }] } : {}),
+      ...(type === 'select' || type === 'radio'
+        ? { options: [{ value: 'option_1', label: 'Option 1' }] }
+        : {}),
       ...(type === 'repeater'
         ? {
             minRows: 0,
@@ -1807,7 +1852,11 @@ export function FormBuilderPage() {
     const updatedSections = definition.sections.filter((section) => section.id !== id);
     const updatedDefinition = { ...definition, sections: updatedSections };
     const allRemainingFields = updatedSections.flatMap((s) => s.fields);
-    const pruned = pruneWorkflowForFields(workflow, allRemainingFields);
+    const pruned = pruneWorkflowForFields(
+      workflow,
+      allRemainingFields,
+      updatedSections.map((section) => section.id),
+    );
     autosaveErrorRevisionRef.current = null;
     setEditRevision((revision) => revision + 1);
     dispatchEditorHistory({
@@ -2603,7 +2652,14 @@ export function FormBuilderPage() {
                 <div
                   key={section.id}
                   id={section.id}
-                  className="space-y-3 rounded-xl border border-border bg-card p-4 transition-all shadow-sm hover:shadow"
+                  className={cn(
+                    'space-y-3 rounded-xl border p-4 transition-all shadow-sm hover:shadow',
+                    section.styleVariant === 'shaded'
+                      ? 'border-sky-500/35 bg-sky-500/[0.06]'
+                      : section.styleVariant === 'accent'
+                        ? 'border-primary/40 bg-primary/[0.04]'
+                        : 'border-border bg-card',
+                  )}
                   onDragOver={(e) => {
                     handleDragOverScroll(e);
                   }}
@@ -2673,13 +2729,92 @@ export function FormBuilderPage() {
                   </div>
 
                   <details className="rounded-lg border border-border p-3">
-                    <summary className="cursor-pointer text-xs font-semibold">
-                      Section visibility rules
-                      {(section.visibility?.conditions.length ?? section.rules?.length)
-                        ? ` (${section.visibility?.conditions.length ?? section.rules?.length})`
-                        : ''}
+                    <summary className="cursor-pointer text-xs font-semibold flex items-center justify-between">
+                      <span>
+                        Section visibility rules
+                        {(section.visibility?.conditions.length ?? section.rules?.length)
+                          ? ` (${section.visibility?.conditions.length ?? section.rules?.length})`
+                          : ''}
+                      </span>
+                      <span className="flex items-center gap-1.5 text-[10px] font-normal text-muted-foreground">
+                        {section.columnSpan === 'half' && (
+                          <span className="rounded bg-muted px-1.5 py-0.5">Half-width</span>
+                        )}
+                        {section.styleVariant === 'shaded' && (
+                          <span className="rounded bg-sky-500/15 text-sky-500 px-1.5 py-0.5">
+                            Shaded
+                          </span>
+                        )}
+                        {section.badgeText && (
+                          <span className="rounded bg-primary/10 text-primary px-1.5 py-0.5">
+                            {section.badgeText}
+                          </span>
+                        )}
+                      </span>
                     </summary>
-                    <div className="mt-3">
+                    <div className="mt-3 space-y-3">
+                      <div className="grid gap-2 sm:grid-cols-3">
+                        <div>
+                          <label
+                            htmlFor={`sec-span-${section.id}`}
+                            className="mb-1 block text-[11px] font-semibold"
+                          >
+                            Panel Width
+                          </label>
+                          <Select
+                            id={`sec-span-${section.id}`}
+                            value={section.columnSpan ?? 'full'}
+                            onChange={(e) =>
+                              updateSection(section.id, {
+                                columnSpan: e.target.value as 'full' | 'half',
+                              })
+                            }
+                            className="h-8 text-xs"
+                          >
+                            <option value="full">Full Width</option>
+                            <option value="half">Half Width (Side-by-Side)</option>
+                          </Select>
+                        </div>
+                        <div>
+                          <label
+                            htmlFor={`sec-style-${section.id}`}
+                            className="mb-1 block text-[11px] font-semibold"
+                          >
+                            Panel Style
+                          </label>
+                          <Select
+                            id={`sec-style-${section.id}`}
+                            value={section.styleVariant ?? 'default'}
+                            onChange={(e) =>
+                              updateSection(section.id, {
+                                styleVariant: e.target.value as 'default' | 'shaded' | 'accent',
+                              })
+                            }
+                            className="h-8 text-xs"
+                          >
+                            <option value="default">Standard Card</option>
+                            <option value="shaded">Shaded Panel (Office / Fleet)</option>
+                            <option value="accent">Accent Highlight</option>
+                          </Select>
+                        </div>
+                        <div>
+                          <label
+                            htmlFor={`sec-badge-${section.id}`}
+                            className="mb-1 block text-[11px] font-semibold"
+                          >
+                            Section Badge
+                          </label>
+                          <Input
+                            id={`sec-badge-${section.id}`}
+                            value={section.badgeText ?? ''}
+                            onChange={(e) =>
+                              updateSection(section.id, { badgeText: e.target.value })
+                            }
+                            placeholder="e.g. To be filled up by FLEET"
+                            className="h-8 text-xs"
+                          />
+                        </div>
+                      </div>
                       <VisibilityEditor
                         id={`section-${section.id}`}
                         node={section}
@@ -2740,9 +2875,11 @@ export function FormBuilderPage() {
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-2">
                               <span className="text-sm font-medium truncate">{field.label}</span>
-                              {field.required && (
+                              {requirementMode(field) !== 'no' && (
                                 <span className="text-[10px] font-semibold text-destructive bg-destructive/10 px-1.5 py-0.2 rounded">
-                                  Required
+                                  {requirementMode(field) === 'when'
+                                    ? 'Required when…'
+                                    : 'Required'}
                                 </span>
                               )}
                               {field.rules && field.rules.length > 0 && (
@@ -3027,7 +3164,21 @@ export function FormBuilderPage() {
                                       }
                                     : undefined,
                                 options:
-                                  type === 'select' ? (selectedField.options ?? []) : undefined,
+                                  type === 'select' || type === 'radio'
+                                    ? selectedField.options?.length
+                                      ? selectedField.options
+                                      : [{ value: 'option_1', label: 'Option 1' }]
+                                    : undefined,
+                                choiceLayout:
+                                  type === 'radio'
+                                    ? (selectedField.choiceLayout ?? 'horizontal')
+                                    : undefined,
+                                calculation:
+                                  type === 'number' ? selectedField.calculation : undefined,
+                                autoFillFrom:
+                                  type === 'text' || type === 'number'
+                                    ? selectedField.autoFillFrom
+                                    : undefined,
                                 rowFields:
                                   type === 'repeater' ? (selectedField.rowFields ?? []) : undefined,
                                 minRows:
@@ -3081,20 +3232,21 @@ export function FormBuilderPage() {
                           </div>
                         )}
                         <div className="pt-1">
-                          <label className="flex items-center gap-2.5 rounded-lg border border-border p-2.5 text-xs font-medium cursor-pointer hover:bg-muted/30">
-                            <input
-                              type="checkbox"
-                              className="rounded border-input text-primary focus:ring-primary"
-                              checked={selectedField.required ?? false}
-                              onChange={(event) => updateField({ required: event.target.checked })}
-                            />
-                            <div>
-                              <p className="leading-none">Required Field</p>
-                              <p className="text-[10px] text-muted-foreground mt-0.5">
-                                Mark as mandatory before stage submission.
-                              </p>
-                            </div>
-                          </label>
+                          <RequirementSelect
+                            id={`${selectedField.id}-general-requirement`}
+                            node={selectedField}
+                            sources={conditionSources.filter(
+                              (field) =>
+                                field.id !== selectedId &&
+                                !['notice', 'repeater'].includes(field.type),
+                            )}
+                            onChange={updateField}
+                            hint={
+                              requirementMode(selectedField) === 'when'
+                                ? 'Edit the conditions in the Data & Logic tab.'
+                                : 'Mandatory before stage submission, while visible and editable.'
+                            }
+                          />
                         </div>
 
                         <div className="pt-2 border-t border-border/70">
@@ -3150,12 +3302,82 @@ export function FormBuilderPage() {
 
                     {inspectorTab === 'logic' && (
                       <div className="space-y-4 animate-fade-in">
-                        {selectedField.type === 'select' && (
-                          <FieldOptionsEditor
-                            key={selectedField.id}
-                            options={selectedField.options ?? []}
-                            onChange={(options) => updateField({ options })}
-                          />
+                        {(selectedField.type === 'select' || selectedField.type === 'radio') && (
+                          <div className="space-y-3">
+                            {selectedField.type === 'radio' && (
+                              <div className="grid grid-cols-2 gap-2">
+                                <div>
+                                  <label
+                                    htmlFor="field-choice-layout"
+                                    className="mb-1 block text-xs font-semibold"
+                                  >
+                                    Choice Layout
+                                  </label>
+                                  <Select
+                                    id="field-choice-layout"
+                                    value={selectedField.choiceLayout ?? 'horizontal'}
+                                    onChange={(e) =>
+                                      updateField({
+                                        choiceLayout: e.target.value as 'horizontal' | 'vertical',
+                                      })
+                                    }
+                                    className="h-8 text-xs"
+                                  >
+                                    <option value="horizontal">Horizontal</option>
+                                    <option value="vertical">Vertical</option>
+                                  </Select>
+                                </div>
+                                <div>
+                                  <label
+                                    htmlFor="field-choice-source"
+                                    className="mb-1 block text-xs font-semibold"
+                                  >
+                                    Choices Source
+                                  </label>
+                                  <Select
+                                    id="field-choice-source"
+                                    value={
+                                      selectedField.dataSource?.kind === 'lov'
+                                        ? selectedField.dataSource.listCode
+                                        : '__custom__'
+                                    }
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      if (val === '__custom__') {
+                                        updateField({
+                                          dataSource: undefined,
+                                          options: selectedField.options?.length
+                                            ? selectedField.options
+                                            : [{ value: 'option_1', label: 'Option 1' }],
+                                        });
+                                      } else {
+                                        updateField({
+                                          dataSource: { kind: 'lov', listCode: val },
+                                        });
+                                      }
+                                    }}
+                                    className="h-8 text-xs"
+                                  >
+                                    <option value="__custom__">Custom Options</option>
+                                    {lists.map((list) => (
+                                      <option key={list.code} value={list.code}>
+                                        LOV: {list.name}
+                                      </option>
+                                    ))}
+                                  </Select>
+                                </div>
+                              </div>
+                            )}
+
+                            {(selectedField.type === 'select' ||
+                              selectedField.dataSource?.kind !== 'lov') && (
+                              <FieldOptionsEditor
+                                key={selectedField.id}
+                                options={selectedField.options ?? []}
+                                onChange={(options) => updateField({ options })}
+                              />
+                            )}
+                          </div>
                         )}
 
                         {selectedField.type === 'repeater' && (
@@ -3285,66 +3507,420 @@ export function FormBuilderPage() {
                                   ? selectedField.dataSource.listCode
                                   : ''
                               }
-                              onChange={(event) =>
+                              onChange={(event) => {
+                                const val = event.target.value;
+                                if (val === '__ENTITY_PINS__') {
+                                  updateField({
+                                    type: 'entity_lookup',
+                                    dataSource: {
+                                      kind: 'entity',
+                                      entity: 'pins',
+                                      valueField: 'id',
+                                      labelField: 'pinNumber',
+                                    },
+                                  });
+                                  return;
+                                }
+                                if (val === '__ENTITY_PIN_ITEMS__') {
+                                  const firstPinField = fields.find(
+                                    (candidate) =>
+                                      candidate.key !== selectedField.key &&
+                                      candidate.dataSource?.kind === 'entity' &&
+                                      candidate.dataSource.entity === 'pins',
+                                  );
+                                  updateField({
+                                    type: 'entity_lookup',
+                                    dataSource: {
+                                      kind: 'entity',
+                                      entity: 'pin_budget_items',
+                                      valueField: 'id',
+                                      labelField: 'description',
+                                      filterByForm: 'TSRF',
+                                      ...(firstPinField
+                                        ? { dependsOnField: firstPinField.key }
+                                        : {}),
+                                    },
+                                  });
+                                  return;
+                                }
                                 updateField({
-                                  dataSource: event.target.value
-                                    ? { kind: 'lov', listCode: event.target.value }
-                                    : undefined,
-                                })
-                              }
+                                  dataSource: val ? { kind: 'lov', listCode: val } : undefined,
+                                });
+                              }}
                             >
                               <option value="">Choose a list</option>
-                              {lists.map((list) => (
-                                <option key={list.code} value={list.code}>
-                                  {list.name}
+                              <optgroup label="Reference Data Lists (LOV)">
+                                {lists.map((list) => (
+                                  <option key={list.code} value={list.code}>
+                                    {list.name}
+                                  </option>
+                                ))}
+                              </optgroup>
+                              <optgroup label="Project PINs & Budgets (Relational)">
+                                <option value="__ENTITY_PINS__">Project PINs (PROJECT_PINS)</option>
+                                <option value="__ENTITY_PIN_ITEMS__">
+                                  PIN Budget Items — BOQ (TSRF / Forms)
                                 </option>
-                              ))}
+                              </optgroup>
                             </Select>
                           </div>
                         )}
 
                         {selectedField.type === 'entity_lookup' && (
-                          <div>
-                            <label
-                              htmlFor="field-entity-source"
-                              className="mb-1 block text-xs font-semibold"
-                            >
-                              Entity Source
-                            </label>
-                            <Select
-                              id="field-entity-source"
-                              value={
-                                selectedField.dataSource?.kind === 'entity'
-                                  ? selectedField.dataSource.entity
-                                  : 'vehicles'
-                              }
-                              onChange={(event) =>
-                                updateField({
-                                  dataSource:
-                                    event.target.value === 'drivers'
-                                      ? {
-                                          kind: 'entity',
-                                          entity: 'drivers',
-                                          valueField: 'id',
-                                          labelField: 'name',
+                          <div className="space-y-3">
+                            <div>
+                              <label
+                                htmlFor="field-entity-source"
+                                className="mb-1 block text-xs font-semibold"
+                              >
+                                Entity Source
+                              </label>
+                              <Select
+                                id="field-entity-source"
+                                value={
+                                  selectedField.dataSource?.kind === 'entity'
+                                    ? selectedField.dataSource.entity
+                                    : 'vehicles'
+                                }
+                                onChange={(event) => {
+                                  const nextEntity = event.target.value;
+                                  if (nextEntity === 'drivers') {
+                                    updateField({
+                                      dataSource: {
+                                        kind: 'entity',
+                                        entity: 'drivers',
+                                        valueField: 'id',
+                                        labelField: 'name',
+                                      },
+                                    });
+                                  } else if (nextEntity === 'pins') {
+                                    updateField({
+                                      dataSource: {
+                                        kind: 'entity',
+                                        entity: 'pins',
+                                        valueField: 'id',
+                                        labelField: 'pinNumber',
+                                      },
+                                    });
+                                  } else if (nextEntity === 'pin_budget_items') {
+                                    const firstPinField = fields.find(
+                                      (candidate) =>
+                                        candidate.key !== selectedField.key &&
+                                        candidate.dataSource?.kind === 'entity' &&
+                                        candidate.dataSource.entity === 'pins',
+                                    );
+                                    updateField({
+                                      dataSource: {
+                                        kind: 'entity',
+                                        entity: 'pin_budget_items',
+                                        valueField: 'id',
+                                        labelField: 'description',
+                                        filterByForm: 'TSRF',
+                                        ...(firstPinField
+                                          ? { dependsOnField: firstPinField.key }
+                                          : {}),
+                                      },
+                                    });
+                                  } else {
+                                    updateField({
+                                      dataSource: {
+                                        kind: 'entity',
+                                        entity: 'vehicles',
+                                        valueField: 'id',
+                                        labelField: 'plateNumber',
+                                      },
+                                    });
+                                  }
+                                }}
+                              >
+                                <option value="vehicles">Active fleet vehicles</option>
+                                <option value="drivers">Active drivers</option>
+                                <option value="pins">Active Project PINs</option>
+                                <option value="pin_budget_items">PIN Budget Items (BOQ)</option>
+                              </Select>
+                              <p className="mt-1 text-[10px] text-muted-foreground">
+                                The submitted value will be the selected entity record ID.
+                              </p>
+                            </div>
+
+                            {selectedField.dataSource?.kind === 'entity' &&
+                              selectedField.dataSource.entity === 'pin_budget_items' && (
+                                <>
+                                  <div>
+                                    <label
+                                      htmlFor="field-pin-filter-form"
+                                      className="mb-1 block text-xs font-semibold"
+                                    >
+                                      Filter by FORMS
+                                    </label>
+                                    <Input
+                                      id="field-pin-filter-form"
+                                      value={selectedField.dataSource.filterByForm ?? ''}
+                                      placeholder="TSRF (leave blank for all)"
+                                      onChange={(event) => {
+                                        if (
+                                          selectedField.dataSource?.kind === 'entity' &&
+                                          selectedField.dataSource.entity === 'pin_budget_items'
+                                        ) {
+                                          updateField({
+                                            dataSource: {
+                                              ...selectedField.dataSource,
+                                              filterByForm: event.target.value,
+                                            },
+                                          });
                                         }
-                                      : {
-                                          kind: 'entity',
-                                          entity: 'vehicles',
-                                          valueField: 'id',
-                                          labelField: 'plateNumber',
-                                        },
-                                })
-                              }
-                            >
-                              <option value="vehicles">Active fleet vehicles</option>
-                              <option value="drivers">Active drivers</option>
-                            </Select>
-                            <p className="mt-1 text-[10px] text-muted-foreground">
-                              The submitted value will be the selected entity record ID.
-                            </p>
+                                      }}
+                                    />
+                                  </div>
+                                  <div>
+                                    <label
+                                      htmlFor="field-pin-depends-on"
+                                      className="mb-1 block text-xs font-semibold"
+                                    >
+                                      Filter by PIN Field
+                                    </label>
+                                    <Select
+                                      id="field-pin-depends-on"
+                                      value={selectedField.dataSource.dependsOnField ?? ''}
+                                      onChange={(event) => {
+                                        if (
+                                          selectedField.dataSource?.kind === 'entity' &&
+                                          selectedField.dataSource.entity === 'pin_budget_items'
+                                        ) {
+                                          updateField({
+                                            dataSource: {
+                                              ...selectedField.dataSource,
+                                              dependsOnField: event.target.value || undefined,
+                                            },
+                                          });
+                                        }
+                                      }}
+                                    >
+                                      <option value="">
+                                        None (show items from all active PINs)
+                                      </option>
+                                      {fields
+                                        .filter(
+                                          (candidate) =>
+                                            candidate.key !== selectedField.key &&
+                                            candidate.dataSource?.kind === 'entity' &&
+                                            candidate.dataSource.entity === 'pins',
+                                        )
+                                        .map((pinField) => (
+                                          <option key={pinField.id} value={pinField.key}>
+                                            {pinField.label} ({pinField.key})
+                                          </option>
+                                        ))}
+                                    </Select>
+                                  </div>
+                                </>
+                              )}
                           </div>
                         )}
+
+                        {selectedField.type === 'number' && (
+                          <div className="space-y-2.5 rounded-lg border border-border p-3 bg-muted/20">
+                            <div>
+                              <label
+                                htmlFor="field-calc-op"
+                                className="mb-1 block text-xs font-semibold"
+                              >
+                                Formula / Calculation
+                              </label>
+                              <Select
+                                id="field-calc-op"
+                                value={selectedField.calculation?.operation ?? ''}
+                                onChange={(e) => {
+                                  const op = e.target.value as '' | 'sum' | 'multiply' | 'subtract';
+                                  if (!op) {
+                                    updateField({ calculation: undefined });
+                                  } else {
+                                    updateField({
+                                      autoFillFrom: undefined,
+                                      calculation: {
+                                        operation: op,
+                                        sourceFields: selectedField.calculation?.sourceFields ?? [],
+                                      },
+                                    });
+                                  }
+                                }}
+                                className="h-8 text-xs"
+                              >
+                                <option value="">None (Manual Input)</option>
+                                <option value="sum">Sum of Fields (+)</option>
+                                <option value="multiply">Multiply Fields (×)</option>
+                                <option value="subtract">Subtract Fields (−)</option>
+                              </Select>
+                            </div>
+                            {selectedField.calculation && (
+                              <div className="space-y-1.5">
+                                <span className="block text-[11px] font-medium text-muted-foreground">
+                                  Source Numeric Fields
+                                </span>
+                                <div className="max-h-32 overflow-y-auto space-y-1 rounded border border-border/60 bg-background p-2">
+                                  {fields
+                                    .filter(
+                                      (f) => f.key !== selectedField.key && f.type === 'number',
+                                    )
+                                    .map((numField) => {
+                                      const selectedSources =
+                                        selectedField.calculation?.sourceFields ?? [];
+                                      return (
+                                        <label
+                                          key={numField.id}
+                                          className="flex items-center gap-2 text-xs cursor-pointer"
+                                        >
+                                          <input
+                                            type="checkbox"
+                                            className="rounded border-input text-primary"
+                                            checked={selectedSources.includes(numField.key)}
+                                            onChange={(e) => {
+                                              const nextSources = e.target.checked
+                                                ? [...selectedSources, numField.key]
+                                                : selectedSources.filter((k) => k !== numField.key);
+                                              updateField({
+                                                calculation: {
+                                                  operation: selectedField.calculation!.operation,
+                                                  sourceFields: nextSources,
+                                                },
+                                              });
+                                            }}
+                                          />
+                                          <span className="truncate">{numField.label}</span>
+                                        </label>
+                                      );
+                                    })}
+                                  {fields.filter(
+                                    (f) => f.key !== selectedField.key && f.type === 'number',
+                                  ).length === 0 && (
+                                    <p className="text-[11px] text-muted-foreground">
+                                      Add other Number fields to compute from.
+                                    </p>
+                                  )}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {['text', 'number'].includes(selectedField.type) &&
+                          !selectedField.calculation && (
+                            <div className="space-y-2.5 rounded-lg border border-border p-3 bg-muted/20">
+                              <div>
+                                <label
+                                  htmlFor="field-autofill-source"
+                                  className="mb-1 block text-xs font-semibold"
+                                >
+                                  Auto-Fill from Lookup Field
+                                </label>
+                                <Select
+                                  id="field-autofill-source"
+                                  value={selectedField.autoFillFrom?.sourceField ?? ''}
+                                  onChange={(e) => {
+                                    const sourceKey = e.target.value;
+                                    if (!sourceKey) {
+                                      updateField({ autoFillFrom: undefined });
+                                    } else {
+                                      updateField({
+                                        autoFillFrom: {
+                                          sourceField: sourceKey,
+                                          attributeKey:
+                                            selectedField.autoFillFrom?.attributeKey ?? '',
+                                        },
+                                      });
+                                    }
+                                  }}
+                                  className="h-8 text-xs"
+                                >
+                                  <option value="">None (Manual Input)</option>
+                                  {fields
+                                    .filter(
+                                      (f) =>
+                                        f.key !== selectedField.key &&
+                                        (f.type === 'lookup' || f.type === 'entity_lookup'),
+                                    )
+                                    .map((lookupField) => (
+                                      <option key={lookupField.id} value={lookupField.key}>
+                                        {lookupField.label} ({lookupField.key})
+                                      </option>
+                                    ))}
+                                </Select>
+                              </div>
+                              {selectedField.autoFillFrom?.sourceField &&
+                                (() => {
+                                  const sourceFieldObj = fields.find(
+                                    (f) => f.key === selectedField.autoFillFrom?.sourceField,
+                                  );
+                                  const suggestions: Array<{ key: string; label: string }> =
+                                    sourceFieldObj?.dataSource?.kind === 'entity' &&
+                                    sourceFieldObj.dataSource.entity === 'pins'
+                                      ? [
+                                          { key: 'projectName', label: 'Project Name' },
+                                          { key: 'pinNumber', label: 'PIN Number' },
+                                          { key: 'poNumber', label: 'PO Number' },
+                                          { key: 'projectDuration', label: 'Project Duration' },
+                                          { key: 'totalBudget', label: 'Total Budget' },
+                                        ]
+                                      : sourceFieldObj?.dataSource?.kind === 'entity' &&
+                                          sourceFieldObj.dataSource.entity === 'pin_budget_items'
+                                        ? [
+                                            { key: 'description', label: 'Description' },
+                                            { key: 'budgetId', label: 'Budget ID' },
+                                            { key: 'quantity', label: 'Quantity' },
+                                            { key: 'uom', label: 'UOM' },
+                                            { key: 'noOfDays', label: 'No. of Days' },
+                                            { key: 'unitCost', label: 'Unit Cost' },
+                                            { key: 'totalCost', label: 'Total Cost' },
+                                            { key: 'glNumber', label: 'GL Number' },
+                                            { key: 'glCategory', label: 'GL Category' },
+                                          ]
+                                        : sourceFieldObj?.dataSource?.kind === 'lov'
+                                          ? [
+                                              { key: 'label', label: 'Display Label' },
+                                              ...getAttributes(
+                                                sourceFieldObj.dataSource.listCode,
+                                              ).map((attr) => ({
+                                                key: attr.key,
+                                                label: attr.label,
+                                              })),
+                                            ]
+                                          : [];
+
+                                  return (
+                                    <div>
+                                      <label
+                                        htmlFor="field-autofill-attr"
+                                        className="mb-1 block text-[11px] font-semibold"
+                                      >
+                                        Attribute / Property Key
+                                      </label>
+                                      <Input
+                                        id="field-autofill-attr"
+                                        list={`autofill-attrs-${selectedField.id}`}
+                                        value={selectedField.autoFillFrom.attributeKey}
+                                        onChange={(e) =>
+                                          updateField({
+                                            autoFillFrom: {
+                                              sourceField: selectedField.autoFillFrom!.sourceField,
+                                              attributeKey: e.target.value,
+                                            },
+                                          })
+                                        }
+                                        placeholder="e.g. projectName or rate_card"
+                                        className="h-8 text-xs font-mono"
+                                      />
+                                      <datalist id={`autofill-attrs-${selectedField.id}`}>
+                                        {suggestions.map((s) => (
+                                          <option key={s.key} value={s.key}>
+                                            {s.label}
+                                          </option>
+                                        ))}
+                                      </datalist>
+                                    </div>
+                                  );
+                                })()}
+                            </div>
+                          )}
 
                         <div className="pt-2 border-t border-border">
                           <VisibilityEditor

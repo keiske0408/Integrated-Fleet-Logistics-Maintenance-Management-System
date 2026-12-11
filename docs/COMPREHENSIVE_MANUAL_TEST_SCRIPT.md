@@ -605,11 +605,19 @@ Use these credentials for testing the various roles throughout the system. On th
    conditions** (default) or **Any condition** for multiple conditions.
    **Always visible** removes the field's own visibility restriction; its
    section and stage permissions still apply. Empty conditional groups cannot
-   be published. Requiredness and editability rules are configured separately.
+   be published. Requiredness and editability are configured separately:
+   **Required** is one control (Not required / Always required / Required only
+   when conditions match), and **Restrict editing to when conditions match**
+   can only narrow the stage's edit access, never grant it. Fields with older
+   per-rule required/editable effects show **Convert to Required / Editable
+   conditions**, which keeps the same behaviour; order-dependent rule sets
+   must be recreated by hand.
 3. Preview the form and change the source field. **Show only when** hides the
    target until its conditions match. **Hide when** does the inverse.
 4. Wait for autosave, reload the draft, and confirm the options and rule remain.
-   For `Is one of` and `Is not one of`, separate match values with commas.
+   For `Is one of` and `Is not one of`, select multiple saved options; for free-text
+   or numeric sources, separate match values with commas. **Add AND/OR group**
+   creates a nested group. **Is empty** / **Is not empty** need no match value.
 
 For the company example, expand **Section visibility rules** on **Project
 Details**, choose **Show only when**, then set **Entity / Equals / GVE**.
@@ -625,13 +633,15 @@ editability effects. Hidden answers remain locally if shown again, but are
 omitted from new submissions and hidden-field edits. Existing stored hidden
 answers remain unchanged; editing or clearing them is rejected by the backend.
 
-Existing definitions retain **Legacy rules (visible by default)**. Legacy
-matching effects apply in order; "Visible when matched" never implied hiding on
-a non-match. In an editable draft, choose **Replace with** and explicitly click
-**Replace legacy visibility** to change behavior. Replacement copies visibility
-conditions into an All group and preserves requiredness/editability effects;
-review mixed legacy effects before publishing. Published/archived definitions
-and submissions pinned to them are not automatically converted.
+Existing rules now use the corrected semantics across all versions, including
+published/archived and submission-pinned versions: at least one positive
+**Visible when matched** effect makes visibility false initially. Matching
+effects still apply in order (the last matching visibility effect wins).
+Hide-only rules remain visible unless a hide condition matches. No saved JSON
+or answers are rewritten. Review existing forms before deploying this behavior
+change. **Replace legacy visibility** remains an optional designer cleanup,
+preserving requiredness/editability effects; review mixed ordered effects before
+replacing them with an All/Any group.
 
 In preview, select a role and stage where the condition's source field is
 editable, then change its value to test the rule. A warning identifies sources
@@ -645,6 +655,158 @@ Click **Test validation** to see a pass/fail result for visible fields. Changing
 an answer clears the previous result. Preview never creates a submission; server
 authorization, active lookup and other server-side checks still apply to actual
 submissions.
+
+Expand **Live evaluation trace** to inspect every section and field, including
+hidden ones. It shows the stage ceiling, inherited parent state, condition
+results and whether a required check applies, without showing answer values.
+**Stage Field Access** includes `Section: ...` rows. A section value is both a
+ceiling and a default. As a ceiling, Hidden/Read-Only applies to every
+descendant even if its own permission says Editable. As a default, a field left
+at **Default** takes its section's explicit value for that role. If the section
+has **No section restriction**, an unset field falls back to the role default:
+Editable at the intake stage, Hidden for strict roles (department requester,
+procurement, driver) at later stages, and Read Only for other roles. The
+**Default →** option label shows the resolved value and where it comes from.
+Required checks apply only while a field is visible and editable. A repeater's
+Read-Only permission prevents row additions/removals but retains explicit child
+edit grants; a hidden parent or read-only section still restricts all descendants.
+
+### Form engine contract and JSON example
+
+`rules.ts:evaluateFormState(schema, formValues, stagePermissions?)` is pure: it
+returns section/field states, layer-specific traces, required/lookup validation
+errors and filtered submission values without fetching, mutating the schema or
+logging answers. Omitted permissions mean an unrestricted schema evaluation;
+when a map is supplied, missing field paths are hidden. Section permission keys
+are namespaced as `@section:<immutable section id>`; fields use immutable keys
+and dotted repeater permission paths, while evaluation results use concrete
+paths such as `crew[0].name`.
+
+The backend's independent evaluator validates and enforces the same contract
+on untrusted input. The applications remain independently deployable; there is
+no runtime dependency on frontend code. Real intake uses the configured initial
+stage before any late-submission routing. Existing intake defaults remain
+editable unless explicitly restricted; saved-submission roles retain their
+existing strict permission defaults.
+
+This example shows a form schema and its separate workflow configuration:
+
+```json
+{
+  "schema": {
+    "key": "company-request",
+    "name": "Company Request",
+    "version": 1,
+    "status": "draft",
+    "sections": [
+      {
+        "id": "company",
+        "title": "Company",
+        "fields": [
+          {
+            "id": "entity",
+            "key": "select_1",
+            "section": "company",
+            "type": "select",
+            "label": "Entity",
+            "options": [
+              { "value": "GVE", "label": "Company One" },
+              { "value": "GVI", "label": "Company Two" },
+              { "value": "OTHER", "label": "Other" }
+            ]
+          },
+          {
+            "id": "kind",
+            "key": "request_type",
+            "section": "company",
+            "type": "text",
+            "label": "Request Type"
+          },
+          {
+            "id": "urgent",
+            "key": "urgent",
+            "section": "company",
+            "type": "checkbox",
+            "label": "Urgent"
+          }
+        ]
+      },
+      {
+        "id": "project-details",
+        "title": "Project Details",
+        "visibility": {
+          "mode": "show_when",
+          "match": "all",
+          "conditions": [
+            { "field": "select_1", "operator": "in", "value": ["GVE", "GVI"] },
+            {
+              "match": "any",
+              "conditions": [
+                { "field": "request_type", "operator": "equals", "value": "dispatch" },
+                { "field": "urgent", "operator": "equals", "value": true }
+              ]
+            }
+          ]
+        },
+        "fields": [
+          {
+            "id": "purpose",
+            "key": "purpose_of_requests",
+            "section": "project-details",
+            "type": "text",
+            "label": "Purpose of Requests",
+            "required": true
+          }
+        ]
+      }
+    ]
+  },
+  "workflow": {
+    "initialStage": "submitted",
+    "stages": [
+      {
+        "id": "submitted",
+        "label": "Submitted",
+        "statusCategory": "in_review",
+        "fieldPermissions": {
+          "@section:project-details": { "department_requester": "edit" },
+          "select_1": { "department_requester": "edit" },
+          "request_type": { "department_requester": "edit" },
+          "urgent": { "department_requester": "edit" },
+          "purpose_of_requests": { "department_requester": "edit" }
+        }
+      },
+      {
+        "id": "review",
+        "label": "Review",
+        "statusCategory": "in_review",
+        "fieldPermissions": {
+          "@section:project-details": { "department_requester": "read" },
+          "select_1": { "department_requester": "read" },
+          "request_type": { "department_requester": "read" },
+          "urgent": { "department_requester": "read" },
+          "purpose_of_requests": { "department_requester": "edit" }
+        }
+      }
+    ],
+    "transitions": [],
+    "cutoff": { "time": "16:00", "timezone": "Asia/Manila", "latePolicy": "flag" }
+  }
+}
+```
+
+`match: all/any` means AND/OR. The review section's Read-Only ceiling overrides
+its child's Editable entry. Add workflow transitions separately for your
+approval process. Operators accept `equals`, `notEquals`, `in`, `notIn`,
+`isEmpty`, `isNotEmpty`; existing `eq`, `neq`, `not_in`, `exists`,
+`is_empty`, `is_not_empty` remain compatible. Comparisons are typed, with no
+label matching or coercion. Empty means null, undefined, `""`, or an empty array;
+`false` and `0` are values. Negative comparisons are strict inverses: to require
+a selection before `notIn`, combine `isNotEmpty` and `notIn` in an All group.
+`requireWhen` and `editableWhen` accept the same group structure on fields;
+they never override stage ceilings. A group's `conditions` cannot be empty.
+Definition validation limits depth to 5 and expression nodes to 100 per target,
+across visibility/requiredness/editability groups.
 
 The **Personal Data (PII)** setting identifies information such as names or
 email addresses. It excludes the field from reportable form data, even when

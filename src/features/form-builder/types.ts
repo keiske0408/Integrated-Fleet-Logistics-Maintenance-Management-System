@@ -5,11 +5,23 @@ export type FieldType =
   | 'date'
   | 'time'
   | 'select'
+  | 'radio'
   | 'lookup'
   | 'entity_lookup'
   | 'checkbox'
+  | 'signature'
   | 'notice'
   | 'repeater';
+
+export interface FieldCalculation {
+  operation: 'sum' | 'multiply' | 'subtract';
+  sourceFields: string[];
+}
+
+export interface FieldAutoFill {
+  sourceField: string;
+  attributeKey: string;
+}
 
 export interface FormField {
   id: string;
@@ -21,14 +33,28 @@ export interface FormField {
   placeholder?: string;
   defaultValue?: FormValue;
   options?: Array<{ value: string; label: string }>;
+  choiceLayout?: 'horizontal' | 'vertical';
+  calculation?: FieldCalculation;
+  autoFillFrom?: FieldAutoFill;
   dataSource?:
     | { kind: 'lov'; listCode: string }
     | { kind: 'entity'; entity: 'vehicles'; valueField: 'id'; labelField: 'plateNumber' }
-    | { kind: 'entity'; entity: 'drivers'; valueField: 'id'; labelField: 'name' };
+    | { kind: 'entity'; entity: 'drivers'; valueField: 'id'; labelField: 'name' }
+    | { kind: 'entity'; entity: 'pins'; valueField: 'id'; labelField: 'pinNumber' }
+    | {
+        kind: 'entity';
+        entity: 'pin_budget_items';
+        valueField: 'id';
+        labelField: 'description';
+        filterByForm?: string;
+        dependsOnField?: string;
+      };
   content?: string;
   width?: 'full' | 'half';
   rules?: import('./rules').FieldRule[];
   visibility?: import('./rules').VisibilityCondition;
+  requireWhen?: import('./rules').ConditionGroup;
+  editableWhen?: import('./rules').ConditionGroup;
   rowFields?: FormField[];
   minRows?: number;
   maxRows?: number;
@@ -39,6 +65,9 @@ export interface FormSection {
   id: string;
   title: string;
   description?: string;
+  columnSpan?: 'full' | 'half';
+  styleVariant?: 'default' | 'shaded' | 'accent';
+  badgeText?: string;
   rules?: Array<Pick<import('./rules').FieldRule, 'when' | 'show'>>;
   visibility?: import('./rules').VisibilityCondition;
   fields: FormField[];
@@ -69,8 +98,13 @@ export interface WorkflowStage {
   id: string;
   label: string;
   statusCategory: SystemStatusCategory;
+  approverScope?: 'any_in_role' | 'department_head' | 'specific_user';
+  assignedUserId?: string;
   fieldPermissions?: Record<string, Record<string, StageFieldPermission>>;
 }
+
+export type WorkflowNotifyTarget =
+  'requestor' | 'department_head' | 'target_stage_roles' | 'assigned_user';
 
 export interface WorkflowTransition {
   from: string;
@@ -79,6 +113,9 @@ export interface WorkflowTransition {
   requiredFields?: string[];
   reasonRequired?: boolean;
   action?: string;
+  notifyByEmail?: boolean;
+  notifyTargets?: WorkflowNotifyTarget[];
+  emailSubjectTemplate?: string;
 }
 
 export interface FormWorkflow {
@@ -93,7 +130,7 @@ export interface FormWorkflow {
   };
 }
 
-export type FormValue = string | number | boolean | FormValues[] | undefined;
+export type FormValue = string | number | boolean | FormValues[] | null | undefined;
 export type FormValues = Record<string, FormValue>;
 
 export interface FormDirectoryItem {

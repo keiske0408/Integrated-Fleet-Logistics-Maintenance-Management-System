@@ -1,5 +1,6 @@
-import React, { useRef } from 'react';
-import { Calendar, Clock, Info } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { Calendar, Clock, Info, RotateCcw } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import type { FieldType, FormField, FormValues } from './types';
@@ -119,6 +120,136 @@ function TimeFieldRenderer({ field, value, onChange, disabled }: FieldRendererPr
   );
 }
 
+function SignatureFieldRenderer({ field, value, onChange, disabled }: FieldRendererProps) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const drawingRef = useRef(false);
+  const strValue = typeof value === 'string' ? value : '';
+  const isImage = strValue.startsWith('data:image/');
+  const [typedMode, setTypedMode] = useState(() =>
+    Boolean(strValue && !strValue.startsWith('data:image/')),
+  );
+
+  if (disabled) {
+    if (!strValue) {
+      return (
+        <div className="rounded-md border border-dashed border-border bg-muted/20 px-3 py-3 text-xs text-muted-foreground">
+          No signature recorded
+        </div>
+      );
+    }
+    return isImage ? (
+      <div className="rounded-md border border-border bg-white p-2 inline-block">
+        <img src={strValue} alt={field.label} className="max-h-24 object-contain" />
+      </div>
+    ) : (
+      <div className="rounded-md border border-border bg-muted/20 px-3 py-2 font-serif italic text-base text-foreground">
+        {strValue}
+      </div>
+    );
+  }
+
+  const startDrawing = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+    drawingRef.current = true;
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 2;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo((event.clientX - rect.left) * scaleX, (event.clientY - rect.top) * scaleY);
+  };
+
+  const draw = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!drawingRef.current) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+    ctx.lineTo((event.clientX - rect.left) * scaleX, (event.clientY - rect.top) * scaleY);
+    ctx.stroke();
+  };
+
+  const finishDrawing = () => {
+    if (!drawingRef.current) return;
+    drawingRef.current = false;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    onChange(canvas.toDataURL('image/png'));
+  };
+
+  const clearCanvas = () => {
+    const canvas = canvasRef.current;
+    if (canvas) {
+      const ctx = canvas.getContext('2d');
+      ctx?.clearRect(0, 0, canvas.width, canvas.height);
+    }
+    onChange('');
+  };
+
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => setTypedMode((prev) => !prev)}
+          className="text-[11px] font-medium text-primary hover:underline"
+        >
+          {typedMode ? 'Switch to Draw Signature' : 'Type Name Instead'}
+        </button>
+        {strValue && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={clearCanvas}
+            className="h-6 px-2 text-[11px] text-muted-foreground hover:text-foreground gap-1"
+          >
+            <RotateCcw className="h-3 w-3" />
+            Clear
+          </Button>
+        )}
+      </div>
+
+      {typedMode ? (
+        <Input
+          id={field.key}
+          value={isImage ? '' : strValue}
+          required={field.required}
+          placeholder="Type full name to sign"
+          className="font-serif italic"
+          onChange={(event) => onChange(event.target.value)}
+        />
+      ) : (
+        <div className="space-y-1.5">
+          <canvas
+            ref={canvasRef}
+            width={420}
+            height={110}
+            onPointerDown={startDrawing}
+            onPointerMove={draw}
+            onPointerUp={finishDrawing}
+            onPointerLeave={finishDrawing}
+            className="w-full h-24 rounded-md border border-input bg-white touch-none cursor-crosshair"
+            aria-label={`${field.label} signature pad`}
+          />
+          {isImage && (
+            <p className="text-[10px] text-emerald-600 dark:text-emerald-400">Signature captured</p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export const fieldRegistry: Record<FieldType, FieldRenderer> = {
   text: (props) => renderInput(props, 'text'),
   number: (props) => renderInput(props, 'number'),
@@ -151,6 +282,47 @@ export const fieldRegistry: Record<FieldType, FieldRenderer> = {
       ))}
     </Select>
   ),
+  radio: ({ field, value, onChange, disabled }) => {
+    const selected = typeof value === 'string' || typeof value === 'number' ? String(value) : '';
+    const isVertical = field.choiceLayout === 'vertical';
+    return (
+      <div
+        id={field.key}
+        role="radiogroup"
+        aria-label={field.label}
+        className={isVertical ? 'flex flex-col gap-2' : 'flex flex-wrap gap-2'}
+      >
+        {(field.options ?? []).map((option) => {
+          const checked = selected === option.value;
+          return (
+            <label
+              key={option.value}
+              className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm transition-colors ${
+                disabled ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'
+              } ${
+                checked
+                  ? 'border-primary bg-primary/10 text-foreground font-semibold'
+                  : 'border-input bg-background/60 text-muted-foreground hover:text-foreground hover:border-border'
+              }`}
+            >
+              <input
+                type="radio"
+                name={field.key}
+                value={option.value}
+                checked={checked}
+                required={field.required}
+                disabled={disabled}
+                onChange={() => onChange(option.value)}
+                className="h-4 w-4 accent-primary"
+              />
+              <span>{option.label}</span>
+            </label>
+          );
+        })}
+      </div>
+    );
+  },
+  signature: (props) => <SignatureFieldRenderer {...props} />,
   lookup: ({ field, value, onChange, disabled }) => (
     <Select
       id={field.key}

@@ -1,5 +1,11 @@
-import { getNodeState } from './rules';
-import type { ConditionalNode, FieldRule } from './rules';
+import {
+  evaluateFormState,
+  MAX_CONDITION_DEPTH,
+  MAX_CONDITIONS,
+  normalizeRuleOperator,
+  sectionAccessKey,
+} from './rules';
+import type { ConditionalNode, ConditionExpression, FieldRule, StagePermissions } from './rules';
 import type {
   FormDefinition,
   FormField,
@@ -22,6 +28,7 @@ const SYSTEM_STATUS_CATEGORIES: SystemStatusCategory[] = [
 const WORKFLOW_ROLES = [
   'department_requester',
   'approver',
+  'executive_approver',
   'finance',
   'fleet_team',
   'procurement',
@@ -45,28 +52,44 @@ export function validateFormDefinition(
     excluded = new Set<string>(),
   ) => {
     const config = node.visibility;
-    if (config === undefined) return;
-    if (
-      !config ||
-      !['show_when', 'hide_when'].includes(config.mode) ||
-      !['all', 'any'].includes(config.match) ||
-      !Array.isArray(config.conditions) ||
-      config.conditions.length === 0
-    ) {
+    if (config !== undefined && (!config || !['show_when', 'hide_when'].includes(config.mode))) {
       errors.push(`${owner} has an invalid visibility configuration.`);
       return;
     }
-    if (node.rules?.some((rule) => rule.show !== undefined))
+    if (config && node.rules?.some((rule) => rule.show !== undefined))
       errors.push(`${owner} cannot mix visibility conditions with legacy visibility effects.`);
-    config.conditions.forEach((condition) => {
+    let count = 0;
+    const visitCondition = (condition: ConditionExpression, depth = 0): void => {
+      if (++count > MAX_CONDITIONS || depth > MAX_CONDITION_DEPTH) {
+        if (count === MAX_CONDITIONS + 1 || depth === MAX_CONDITION_DEPTH + 1)
+          errors.push(`${owner} conditions exceed the depth or size limit.`);
+        return;
+      }
+      if (!condition || typeof condition !== 'object') {
+        errors.push(`${owner} has an invalid visibility condition.`);
+        return;
+      }
+      if ('conditions' in condition) {
+        if (
+          !['all', 'any'].includes(condition.match) ||
+          !Array.isArray(condition.conditions) ||
+          condition.conditions.length === 0
+        ) {
+          errors.push(`${owner} has an invalid visibility configuration.`);
+          return;
+        }
+        condition.conditions.forEach((child) => visitCondition(child, depth + 1));
+        return;
+      }
       const source = sources.get(condition.field);
+      const operator = normalizeRuleOperator(condition.operator);
       if (!source || excluded.has(condition.field) || ['notice', 'repeater'].includes(source.type))
         errors.push(`${owner} visibility references an unavailable source field.`);
-      if (!['eq', 'neq', 'in', 'not_in', 'exists'].includes(condition.operator))
+      if (!['eq', 'neq', 'in', 'not_in', 'exists', 'is_empty', 'is_not_empty'].includes(operator))
         errors.push(`${owner} visibility has an unsupported operator.`);
-      if (condition.operator === 'exists') return;
+      if (['exists', 'is_empty', 'is_not_empty'].includes(operator)) return;
       const value = condition.value;
-      const multiple = ['in', 'not_in'].includes(condition.operator);
+      const multiple = ['in', 'not_in'].includes(operator);
       const values = Array.isArray(value) ? value : [value];
       if (
         (multiple && (!Array.isArray(value) || value.length === 0)) ||
@@ -80,13 +103,17 @@ export function validateFormDefinition(
         )
       )
         errors.push(`${owner} visibility requires valid typed match values.`);
+    };
+    [config, node.requireWhen, node.editableWhen].forEach((group) => {
+      if (group !== undefined) visitCondition(group);
     });
   };
-  const validateRuleValue = (rule: FieldRule, owner: string) => {
-    const source = rootFields.find((field) => field.key === rule.when.field);
-    if (!source || rule.when.operator === 'exists') return;
+  const validateRuleValue = (rule: FieldRule, owner: string, sources = rootSources) => {
+    const source = sources.get(rule.when.field);
+    const operator = normalizeRuleOperator(rule.when.operator);
+    if (!source || ['exists', 'is_empty', 'is_not_empty'].includes(operator)) return;
     const value = rule.when.value;
-    const multiple = ['in', 'not_in'].includes(rule.when.operator);
+    const multiple = ['in', 'not_in'].includes(operator);
     if (
       source.type === 'number' &&
       (multiple
@@ -113,10 +140,11 @@ export function validateFormDefinition(
     else keys.add(scopedKey);
 
     if (!field.label.trim()) errors.push(`Field "${field.key}" is missing a label.`);
-    if (field.type === 'select') {
+    if (field.type === 'select' || (field.type === 'radio' && field.dataSource?.kind !== 'lov')) {
+      const choiceKind = field.type === 'select' ? 'Select' : 'Choice';
       const options = Array.isArray(field.options) ? (field.options as unknown[]) : [];
       if (options.length === 0)
-        errors.push(`Select field "${field.label}" needs at least one option.`);
+        errors.push(`${choiceKind} field "${field.label}" needs at least one option.`);
       const optionValues = new Set<string>();
       options.forEach((option) => {
         if (
@@ -127,14 +155,49 @@ export function validateFormDefinition(
           !(option as { value: string }).value.trim() ||
           !(option as { label: string }).label.trim()
         ) {
-          errors.push(`Select field "${field.label}" has an invalid option.`);
+          errors.push(`${choiceKind} field "${field.label}" has an invalid option.`);
           return;
         }
         const value = (option as { value: string }).value;
         if (optionValues.has(value))
-          errors.push(`Select field "${field.label}" has duplicate option value "${value}".`);
+          errors.push(
+            `${choiceKind} field "${field.label}" has duplicate option value "${value}".`,
+          );
         optionValues.add(value);
       });
+    }
+    if (field.calculation !== undefined) {
+      if (field.type !== 'number') {
+        errors.push(`Field "${field.label}" calculation is only supported on number fields.`);
+      } else {
+        if (!['sum', 'multiply', 'subtract'].includes(field.calculation.operation)) {
+          errors.push(`Field "${field.label}" has an unsupported calculation operation.`);
+        }
+        if (
+          !Array.isArray(field.calculation.sourceFields) ||
+          field.calculation.sourceFields.some((sourceKey) => {
+            const target = availableSources.get(sourceKey);
+            return !target || sourceKey === field.key || target.type !== 'number';
+          })
+        ) {
+          errors.push(`Field "${field.label}" calculation must reference numeric fields.`);
+        }
+      }
+    }
+    if (field.autoFillFrom !== undefined) {
+      if (!['text', 'number'].includes(field.type)) {
+        errors.push(`Field "${field.label}" auto-fill is only supported on text or number fields.`);
+      } else {
+        const source = availableSources.get(field.autoFillFrom.sourceField);
+        if (
+          !source ||
+          source.key === field.key ||
+          !['lookup', 'entity_lookup'].includes(source.type) ||
+          !field.autoFillFrom.attributeKey.trim()
+        ) {
+          errors.push(`Field "${field.label}" auto-fill references an invalid lookup field.`);
+        }
+      }
     }
     if (field.minRows !== undefined && (!Number.isInteger(field.minRows) || field.minRows < 0))
       errors.push(`Repeater field "${field.label}" minimum rows must be a non-negative integer.`);
@@ -154,29 +217,34 @@ export function validateFormDefinition(
     }
     if (
       field.dataSource?.kind === 'entity' &&
-      field.dataSource.entity !== 'vehicles' &&
-      field.dataSource.entity !== 'drivers'
+      !['vehicles', 'drivers', 'pins', 'pin_budget_items'].includes(field.dataSource.entity)
     ) {
       errors.push(`Field "${field.label}" references an unsupported entity.`);
     }
+    if (
+      field.dataSource?.kind === 'entity' &&
+      field.dataSource.entity === 'pin_budget_items' &&
+      field.dataSource.dependsOnField !== undefined
+    ) {
+      const dep = field.dataSource.dependsOnField;
+      if (!dep.trim() || !rootKeys.has(dep) || dep === field.key) {
+        errors.push(`Field "${field.label}" dependsOnField references an unknown field.`);
+      }
+    }
     field.rules?.forEach((rule) => {
-      validateRuleValue(rule, `Field "${field.label}"`);
+      validateRuleValue(rule, `Field "${field.label}"`, availableSources);
       if (!availableRuleKeys.has(rule.when.field)) {
         errors.push(`Field "${field.label}" rule references unknown field "${rule.when.field}".`);
-      }
-      if (
-        rule.show === false &&
-        (field.required || rule.required) &&
-        field.defaultValue === undefined
-      ) {
-        errors.push(`Required field "${field.label}" is hidden by a rule and has no default.`);
       }
     });
     const rowFields = field.rowFields ?? [];
     const childKeys = new Set<string>();
-    const rowRuleKeys = new Set([...rootKeys, ...rowFields.map((rowField) => rowField.key)]);
+    const rowRuleKeys = new Set([
+      ...availableRuleKeys,
+      ...rowFields.map((rowField) => rowField.key),
+    ]);
     const rowSources = new Map([
-      ...rootSources,
+      ...availableSources,
       ...rowFields.map((item): [string, FormField] => [item.key, item]),
     ]);
     rowFields.forEach((rowField) =>
@@ -210,7 +278,11 @@ export function validateFormDefinition(
   return errors;
 }
 
-export function validateFormWorkflow(workflow: FormWorkflow, fields: FormField[]): string[] {
+export function validateFormWorkflow(
+  workflow: FormWorkflow,
+  fields: FormField[],
+  sectionIds: string[] = [],
+): string[] {
   const errors: string[] = [];
   const stageIds = new Set<string>();
   workflow.stages.forEach((stage) => {
@@ -220,6 +292,15 @@ export function validateFormWorkflow(workflow: FormWorkflow, fields: FormField[]
     if (!stage.label.trim()) errors.push(`Workflow stage "${stage.id}" needs a label.`);
     if (!SYSTEM_STATUS_CATEGORIES.includes(stage.statusCategory))
       errors.push(`Workflow stage "${stage.id}" has an invalid status category.`);
+    if (
+      stage.approverScope !== undefined &&
+      !['any_in_role', 'department_head', 'specific_user'].includes(stage.approverScope)
+    ) {
+      errors.push(`Workflow stage "${stage.label}" has an invalid approver scope.`);
+    }
+    if (stage.approverScope === 'specific_user' && !stage.assignedUserId?.trim()) {
+      errors.push(`Workflow stage "${stage.label}" requires an assigned user.`);
+    }
   });
   if (!stageIds.has(workflow.initialStage))
     errors.push('Initial workflow stage must reference an existing stage.');
@@ -232,6 +313,7 @@ export function validateFormWorkflow(workflow: FormWorkflow, fields: FormField[]
       if (field.rowFields) collectKeys(field.rowFields, key);
     });
   collectKeys(fields);
+  sectionIds.forEach((id) => fieldKeys.add(sectionAccessKey(id)));
   workflow.stages.forEach((stage) => {
     Object.entries(stage.fieldPermissions ?? {}).forEach(([fieldKey, rolePermissions]) => {
       if (!fieldKeys.has(fieldKey))
@@ -276,58 +358,18 @@ export function validateFormWorkflow(workflow: FormWorkflow, fields: FormField[]
   return errors;
 }
 
-export function validateFormValues(definition: FormDefinition, values: FormValues): string[] {
-  const errors: string[] = [];
-  const validateFields = (
-    fields: FormField[],
-    source: FormValues,
-    scope = '',
-    ruleValues: FormValues = source,
-  ) => {
-    fields.forEach((field) => {
-      const state = getNodeState(field, ruleValues);
-      if (!state.visible || field.type === 'notice') return;
-      const value = source[field.key];
-      const required = field.required || state.required;
-      if (field.type === 'repeater') {
-        const rows = Array.isArray(value) ? value : [];
-        const minRows = field.minRows ?? (required ? 1 : 0);
-        if (rows.length < minRows)
-          errors.push(
-            `${scope}${field.label} requires at least ${minRows} row${minRows === 1 ? '' : 's'}.`,
-          );
-        if (field.maxRows !== undefined && rows.length > field.maxRows)
-          errors.push(`${scope}${field.label} allows at most ${field.maxRows} rows.`);
-        rows.forEach((row, index) =>
-          validateFields(field.rowFields ?? [], row, `${field.label} row ${index + 1}: `, {
-            ...ruleValues,
-            ...row,
-          }),
-        );
-        return;
-      }
-      if (required && (value === undefined || value === '' || value === false)) {
-        errors.push(`${scope}${field.label} is required.`);
-      }
-      if (
-        field.type === 'entity_lookup' &&
-        value !== undefined &&
-        value !== '' &&
-        !(field.options ?? []).some((option) => option.value === value)
-      ) {
-        errors.push(`${scope}${field.label} must be selected from the available fleet records.`);
-      }
-    });
-  };
-  definition.sections.forEach((section) => {
-    if (getNodeState(section, values).visible) validateFields(section.fields, values);
-  });
-  return errors;
+export function validateFormValues(
+  definition: FormDefinition,
+  values: FormValues,
+  permissions?: StagePermissions,
+): string[] {
+  return evaluateFormState(definition, values, permissions).errors.map((error) => error.message);
 }
 
 export function pruneWorkflowForFields(
   workflow: FormWorkflow,
   fields: FormField[],
+  sectionIds?: string[],
 ): { workflow: FormWorkflow; modified: boolean } {
   const fieldKeys = new Set<string>();
   const collectKeys = (nestedFields: FormField[], prefix = '') =>
@@ -337,6 +379,7 @@ export function pruneWorkflowForFields(
       if (field.rowFields) collectKeys(field.rowFields, key);
     });
   collectKeys(fields);
+  if (sectionIds) sectionIds.forEach((id) => fieldKeys.add(sectionAccessKey(id)));
 
   let modified = false;
   const stages = workflow.stages.map((stage) => {
@@ -344,7 +387,7 @@ export function pruneWorkflowForFields(
     const cleanedPerms: Record<string, Record<string, 'edit' | 'read' | 'hidden'>> = {};
     let stageModified = false;
     for (const [key, perms] of Object.entries(stage.fieldPermissions)) {
-      if (fieldKeys.has(key)) {
+      if (fieldKeys.has(key) || (!sectionIds && key.startsWith('@section:'))) {
         cleanedPerms[key] = perms;
       } else {
         stageModified = true;

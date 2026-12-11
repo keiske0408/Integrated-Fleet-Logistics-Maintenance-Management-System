@@ -1,27 +1,14 @@
 import React, { useCallback, useId, useMemo, useState, useTransition } from 'react';
-import {
-  Check,
-  Copy,
-  Layers,
-  Loader2,
-  Search,
-  ShieldCheck,
-  X,
-} from 'lucide-react';
+import { Check, Copy, Layers, Loader2, Search, ShieldCheck, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
-import {
-  Dialog,
-  DialogHeader,
-  DialogTitle,
-  DialogFooter,
-} from '@/components/ui/dialog';
+import { Dialog, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { useToast } from '@/components/ui/toast';
 import { cn } from '@/lib/utils';
-import { WORKFLOW_ROLES } from './WorkflowStageMatrix';
+import { WORKFLOW_ROLES, WORKFLOW_ROLE_LABELS } from './WorkflowStageMatrix';
 import { VersionReadAccess } from '../VersionReadAccess';
 import {
   bulkSetFieldPermissions,
@@ -29,7 +16,14 @@ import {
   copyStagePermissions,
   getAggregatedFieldPermission,
 } from '../workflowPermissions';
+import { resolvePermissionsForRole } from '../preview';
 import type { FormDefinition, FormWorkflow, StageFieldPermission } from '../types';
+
+const ACCESS_LABELS: Record<StageFieldPermission, string> = {
+  edit: 'Editable',
+  read: 'Read Only',
+  hidden: 'Hidden',
+};
 
 export interface StageFieldAccessMatrixProps {
   workflow: FormWorkflow;
@@ -168,8 +162,7 @@ export const StageFieldAccessMatrix: React.FC<StageFieldAccessMatrixProps> = Rea
 
     // Memoize the selected single stage
     const selectedPermissionStage = useMemo(
-      () =>
-        workflow.stages.find((stage) => stage.id === permissionStageId) ?? workflow.stages[0],
+      () => workflow.stages.find((stage) => stage.id === permissionStageId) ?? workflow.stages[0],
       [workflow.stages, permissionStageId],
     );
 
@@ -199,17 +192,48 @@ export const StageFieldAccessMatrix: React.FC<StageFieldAccessMatrixProps> = Rea
       for (const field of fields) {
         map[field.key] =
           (selectedPermissionStage.fieldPermissions[field.key]?.[permissionRole] as
-            | StageFieldPermission
-            | undefined) ?? '';
+            StageFieldPermission | undefined) ?? '';
       }
       return map;
     }, [isBulkStageMode, selectedPermissionStage, permissionRole, fields]);
 
+    // What an unset row actually resolves to, so "Default" is never ambiguous.
+    const resolvedPermissions = useMemo(() => {
+      if (isBulkStageMode || !selectedPermissionStage) return {};
+      const defaultField =
+        selectedPermissionStage.id === workflow.initialStage ? 'edit' : undefined;
+      return resolvePermissionsForRole(
+        definition,
+        selectedPermissionStage,
+        permissionRole,
+        defaultField,
+      );
+    }, [
+      isBulkStageMode,
+      selectedPermissionStage,
+      workflow.initialStage,
+      definition,
+      permissionRole,
+    ]);
+
+    const defaultOptionLabel = (key: string): string => {
+      if (key.startsWith('@section:')) return 'No section restriction';
+      const resolved = resolvedPermissions[key];
+      if (!resolved) return 'Default';
+      const source =
+        resolved.source === 'section'
+          ? 'from section'
+          : selectedPermissionStage?.id === workflow.initialStage
+            ? 'intake default'
+            : 'role default';
+      return `Default → ${ACCESS_LABELS[resolved.access]} (${source})`;
+    };
+
     // Memoize active custom overrides count for single stage mode
     const activeOverridesCount = useMemo(() => {
       if (isBulkStageMode || !selectedPermissionStage?.fieldPermissions) return 0;
-      return fields.filter(
-        (f) => Boolean(selectedPermissionStage.fieldPermissions?.[f.key]?.[permissionRole]),
+      return fields.filter((f) =>
+        Boolean(selectedPermissionStage.fieldPermissions?.[f.key]?.[permissionRole]),
       ).length;
     }, [isBulkStageMode, selectedPermissionStage, permissionRole, fields]);
 
@@ -279,7 +303,14 @@ export const StageFieldAccessMatrix: React.FC<StageFieldAccessMatrixProps> = Rea
         });
         updateWorkflow({ stages: updatedStages });
       },
-      [isBulkStageMode, validBulkStageIds, selectedPermissionStage, workflow.stages, permissionRole, updateWorkflow],
+      [
+        isBulkStageMode,
+        validBulkStageIds,
+        selectedPermissionStage,
+        workflow.stages,
+        permissionRole,
+        updateWorkflow,
+      ],
     );
 
     // Set all fields to edit, read, or reset
@@ -312,12 +343,20 @@ export const StageFieldAccessMatrix: React.FC<StageFieldAccessMatrixProps> = Rea
               ? 'Read-Only'
               : access === 'hidden'
                 ? 'Hidden'
-                : 'Default (Inherited)';
+                : 'Default';
         toastSuccess(
           `Set all fields to ${accessLabel} across ${targetStageIds.length} stage${targetStageIds.length > 1 ? 's' : ''} for ${permissionRole.replaceAll('_', ' ')}.`,
         );
       },
-      [isBulkStageMode, validBulkStageIds, selectedPermissionStage, workflow.stages, permissionRole, fields, updateWorkflow],
+      [
+        isBulkStageMode,
+        validBulkStageIds,
+        selectedPermissionStage,
+        workflow.stages,
+        permissionRole,
+        fields,
+        updateWorkflow,
+      ],
     );
 
     // Open copy permissions modal
@@ -353,7 +392,14 @@ export const StageFieldAccessMatrix: React.FC<StageFieldAccessMatrixProps> = Rea
       toastSuccess(
         `Copied permissions from "${sourceLabel}" to ${copyTargetStageIds.length} target stage${copyTargetStageIds.length > 1 ? 's' : ''}${copyScope === 'current_role' ? ` for ${permissionRole.replaceAll('_', ' ')}` : ' for all roles'}.`,
       );
-    }, [copySourceStageId, copyTargetStageIds, copyScope, workflow.stages, permissionRole, updateWorkflow]);
+    }, [
+      copySourceStageId,
+      copyTargetStageIds,
+      copyScope,
+      workflow.stages,
+      permissionRole,
+      updateWorkflow,
+    ]);
 
     if (isLoading) {
       return (
@@ -524,7 +570,7 @@ export const StageFieldAccessMatrix: React.FC<StageFieldAccessMatrixProps> = Rea
                   >
                     {WORKFLOW_ROLES.map((role) => (
                       <option key={role} value={role}>
-                        {role.replaceAll('_', ' ')}
+                        {WORKFLOW_ROLE_LABELS[role] ?? role.replaceAll('_', ' ')}
                       </option>
                     ))}
                   </Select>
@@ -632,8 +678,10 @@ export const StageFieldAccessMatrix: React.FC<StageFieldAccessMatrixProps> = Rea
 
                   <div className="rounded bg-primary/10 border border-primary/20 px-3 py-1.5 text-[11px] text-foreground flex items-center justify-between">
                     <span>
-                      ⚡ <strong>Bulk Mode Active:</strong> Clicking &quot;All Editable&quot;, &quot;All Read-Only&quot;, or changing any field dropdown below updates all{' '}
-                      <strong>{validBulkStageIds.length}</strong> selected stages for role <em>&quot;{permissionRole.replaceAll('_', ' ')}&quot;</em>.
+                      ⚡ <strong>Bulk Mode Active:</strong> Clicking &quot;All Editable&quot;,
+                      &quot;All Read-Only&quot;, or changing any field dropdown below updates all{' '}
+                      <strong>{validBulkStageIds.length}</strong> selected stages for role{' '}
+                      <em>&quot;{permissionRole.replaceAll('_', ' ')}&quot;</em>.
                     </span>
                     {validBulkStageIds.length === 0 && (
                       <span className="text-amber-500 font-semibold ml-2">
@@ -648,7 +696,9 @@ export const StageFieldAccessMatrix: React.FC<StageFieldAccessMatrixProps> = Rea
               {!isBulkStageMode && (
                 <div className="pt-2 border-t border-border/60 flex flex-wrap items-center justify-between text-[11px] text-muted-foreground gap-2">
                   <span>
-                    Viewing permissions for stage <strong>&quot;{selectedPermissionStage?.label}&quot;</strong> and role <strong>&quot;{permissionRole.replaceAll('_', ' ')}&quot;</strong>.
+                    Viewing permissions for stage{' '}
+                    <strong>&quot;{selectedPermissionStage?.label}&quot;</strong> and role{' '}
+                    <strong>&quot;{permissionRole.replaceAll('_', ' ')}&quot;</strong>.
                   </span>
                   <span className="font-mono text-[10px] bg-muted/60 px-2 py-0.5 rounded border border-border">
                     {activeOverridesCount > 0
@@ -689,7 +739,7 @@ export const StageFieldAccessMatrix: React.FC<StageFieldAccessMatrixProps> = Rea
                       </div>
                       <Select
                         aria-label={`${field.label} access for ${permissionRole}`}
-                        className="w-40 h-8 text-xs shrink-0"
+                        className="w-56 h-8 text-xs shrink-0"
                         value={fieldVal}
                         disabled={isBulkStageMode && validBulkStageIds.length === 0}
                         onChange={(event) =>
@@ -704,7 +754,7 @@ export const StageFieldAccessMatrix: React.FC<StageFieldAccessMatrixProps> = Rea
                             (Mixed - Select to apply to all)
                           </option>
                         )}
-                        <option value="">Default (Inherited)</option>
+                        <option value="">{defaultOptionLabel(field.key)}</option>
                         <option value="edit">Editable</option>
                         <option value="read">Read Only</option>
                         <option value="hidden">Hidden</option>
@@ -729,11 +779,7 @@ export const StageFieldAccessMatrix: React.FC<StageFieldAccessMatrixProps> = Rea
           )}
 
         {/* Copy Permissions Dialog */}
-        <Dialog
-          open={showCopyModal}
-          onOpenChange={setShowCopyModal}
-          className="max-w-md"
-        >
+        <Dialog open={showCopyModal} onOpenChange={setShowCopyModal} className="max-w-md">
           <DialogHeader>
             <DialogTitle className="text-base font-semibold flex items-center gap-2">
               <Copy className="h-4 w-4 text-primary" />

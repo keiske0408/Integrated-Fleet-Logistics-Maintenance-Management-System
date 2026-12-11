@@ -7,7 +7,9 @@ import { FormRenderer } from './FormRenderer';
 import { TSRFSubmissionTracker } from './TSRFSubmissionTracker';
 import { TSRFDetailView } from './TSRFDetailView';
 import { projectFormValuesToDefinition, serializeTsrfValues, TSRF_V1 } from './seed';
-import type { FormDefinition, FormValues } from './types';
+import type { FormDefinition, FormValues, FormWorkflow } from './types';
+import { stagePermissionsForRole } from './preview';
+import { useAuth } from '@/features/auth/AuthContext';
 import type { TSRFFormData } from '@/features/logistics/TSRFForm';
 import { apiFetch } from '@/lib/api';
 import { diffFormDefinitions } from './versionDiff';
@@ -38,6 +40,7 @@ interface SavedVersion {
   version: number;
   status: 'draft' | 'published' | 'archived';
   schema?: FormDefinition;
+  workflow?: FormWorkflow;
 }
 
 export function choosePublishedDefinition(
@@ -53,10 +56,12 @@ export function choosePublishedDefinition(
 }
 
 export function PublishedTsrfForm({ onSubmit }: PublishedTsrfFormProps) {
+  const { currentUser } = useAuth();
   const navigate = useNavigate();
   const { id } = useParams<{ id?: string }>();
 
   const [definition, setDefinition] = useState<FormDefinition>(TSRF_V1);
+  const [workflow, setWorkflow] = useState<FormWorkflow | null>(null);
   const [hasPublishedDefinition, setHasPublishedDefinition] = useState(false);
   const [versionId, setVersionId] = useState<string | null>(null);
   const [loadingDefinition, setLoadingDefinition] = useState(true);
@@ -90,6 +95,7 @@ export function PublishedTsrfForm({ onSubmit }: PublishedTsrfFormProps) {
         setVersionId(published.id);
         setIntakeValues((previous) => projectFormValuesToDefinition(nextDefinition, previous));
         setDefinition(nextDefinition);
+        setWorkflow(published.workflow ?? null);
         setStaleVersion(false);
       })
       .catch((cause) => {
@@ -105,6 +111,10 @@ export function PublishedTsrfForm({ onSubmit }: PublishedTsrfFormProps) {
       cancelled = true;
     };
   }, [reloadDefinition]);
+  const intakeStage = workflow?.stages.find((stage) => stage.id === workflow.initialStage);
+  const intakePermissions = intakeStage
+    ? stagePermissionsForRole(definition, intakeStage, currentUser?.role ?? '', 'edit')
+    : undefined;
 
   const submit = async (values: FormValues) => {
     if (
@@ -317,6 +327,7 @@ export function PublishedTsrfForm({ onSubmit }: PublishedTsrfFormProps) {
             <FormRenderer
               key={versionId}
               definition={definition}
+              fieldAccess={intakePermissions}
               initialValues={intakeValues}
               onValuesChange={setIntakeValues}
               submitDisabled={staleVersion}

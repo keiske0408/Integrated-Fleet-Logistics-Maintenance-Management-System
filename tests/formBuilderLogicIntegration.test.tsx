@@ -34,6 +34,51 @@ afterEach(() => {
 });
 
 describe('form builder data and logic', () => {
+  it('shows live stage and parent diagnostics without exposing answer values', () => {
+    const definition: FormDefinition = {
+      key: 'debug',
+      name: 'Debug',
+      version: 1,
+      status: 'draft',
+      sections: [
+        {
+          id: 'details',
+          title: 'Details',
+          fields: [
+            {
+              id: 'purpose',
+              key: 'purpose',
+              type: 'text',
+              label: 'Purpose',
+              section: 'details',
+              required: true,
+              rules: [{ when: { field: 'entity', operator: 'exists' }, enabled: true }],
+            },
+          ],
+        },
+      ],
+    };
+    const { rerender } = render(
+      <FormRenderer
+        definition={definition}
+        validationOnly
+        fieldAccess={{ purpose: 'edit', '@section:details': 'hidden' }}
+        initialValues={{ purpose: 'private answer', entity: 'GVE' }}
+      />,
+    );
+    expect(screen.queryByLabelText(/Purpose/)).toBeNull();
+    const trace = screen.getByLabelText('Evaluation trace');
+    expect(within(trace).getByText('purpose: Hidden')).toBeTruthy();
+    expect(trace.textContent).not.toContain('private answer');
+    rerender(
+      <FormRenderer definition={definition} validationOnly fieldAccess={{ purpose: 'read' }} />,
+    );
+    expect(within(trace).getByText('purpose: Read-Only')).toBeTruthy();
+    expect((screen.getByLabelText('Purpose') as HTMLInputElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Test validation' }));
+    expect(screen.getByText('Validation passed')).toBeTruthy();
+    expect(mocks.apiFetch).not.toHaveBeenCalled();
+  });
   const companyForm: FormDefinition = {
     key: 'company',
     name: 'Company',
@@ -73,7 +118,6 @@ describe('form builder data and logic', () => {
             label: 'Purpose',
             section: 'details',
             required: true,
-            rules: [{ when: { field: 'entity', operator: 'eq', value: 'OTHER' }, show: true }],
           },
         ],
       },
