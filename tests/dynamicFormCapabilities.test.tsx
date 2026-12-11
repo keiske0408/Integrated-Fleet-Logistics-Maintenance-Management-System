@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
+import { TSRF_WORKFLOW } from '../src/features/form-builder/seed';
 import type { FormDefinition, FormWorkflow } from '../src/features/form-builder/types';
 
 const mocks = vi.hoisted(() => ({
@@ -18,7 +20,9 @@ vi.mock('@/features/lov', () => ({
     lists: [
       { id: 'list-entities', code: 'ENTITIES', name: 'Entities' },
       { id: 'list-vendors', code: 'VENDORS', name: 'Vendors' },
+      { id: 'list-pickup', code: 'PICKUP_POINT', name: 'Pickup Point' },
     ],
+    getAttributes: () => [],
     getActiveItems: (listCode: string) => {
       if (listCode === 'ENTITIES') {
         return [
@@ -37,6 +41,12 @@ vi.mock('@/features/lov', () => ({
           },
         ];
       }
+      if (listCode === 'PICKUP_POINT') {
+        return [
+          { id: 'p1', code: 'MAKATI_HUB', label: 'Makati Hub' },
+          { id: 'p2', code: 'BGC_DEPOT', label: 'BGC Depot' },
+        ];
+      }
       return [];
     },
   }),
@@ -49,6 +59,7 @@ import {
   applyCalculatedFields,
   computeCalculatedFieldValue,
 } from '../src/features/form-builder/calculations';
+import { FormBuilderPage } from '../src/features/form-builder/FormBuilderPage';
 import { FormRenderer } from '../src/features/form-builder/FormRenderer';
 import {
   validateFormDefinition,
@@ -268,4 +279,203 @@ describe('dynamic form & workflow capabilities', () => {
     expect(totalInput.value).toBe('1650');
     expect(totalInput.disabled).toBe(true);
   });
+
+  it('validates LOV lookup columns inside repeaters', () => {
+    const validDef: FormDefinition = {
+      key: 'loading-valid',
+      name: 'Loading Valid',
+      version: 1,
+      status: 'draft',
+      sections: [
+        {
+          id: 'main',
+          title: 'Main',
+          fields: [
+            {
+              id: 'loading_list',
+              key: 'loading_list',
+              type: 'repeater',
+              label: 'Loading List',
+              section: 'main',
+              rowFields: [
+                {
+                  id: 'pickup-col',
+                  key: 'pickup_point',
+                  type: 'lookup',
+                  label: 'Pickup Point',
+                  section: 'main',
+                  dataSource: { kind: 'lov', listCode: 'PICKUP_POINT' },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+
+    expect(validateFormDefinition(validDef, new Set(['PICKUP_POINT']))).toEqual([]);
+    expect(validateFormDefinition(validDef, new Set(['ENTITIES']))).toContain(
+      'Field "Pickup Point" references unknown LOV list "PICKUP_POINT".',
+    );
+
+    const missingLovDef = structuredClone(validDef);
+    delete missingLovDef.sections[0].fields[0].rowFields![0].dataSource;
+    expect(validateFormDefinition(missingLovDef, new Set(['PICKUP_POINT']))).toContain(
+      'Lookup field "Pickup Point" needs a Reference Data List (LOV).',
+    );
+  });
+
+  it('renders and submits LOV lookup columns inside a repeater', async () => {
+    const definition: FormDefinition = {
+      key: 'loading-render',
+      name: 'Loading Render',
+      version: 1,
+      status: 'published',
+      sections: [
+        {
+          id: 'main',
+          title: 'Main',
+          fields: [
+            {
+              id: 'loading_list',
+              key: 'loading_list',
+              type: 'repeater',
+              label: 'Loading List',
+              section: 'main',
+              rowFields: [
+                {
+                  id: 'pickup-col',
+                  key: 'pickup_point',
+                  type: 'lookup',
+                  label: 'Pickup Point',
+                  section: 'main',
+                  dataSource: { kind: 'lov', listCode: 'PICKUP_POINT' },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+
+    const onSubmit = vi.fn();
+    render(<FormRenderer definition={definition} onSubmit={onSubmit} />);
+
+    fireEvent.click(screen.getByRole('button', { name: /Add Loading List/ }));
+    const pickupSelect = screen.getByLabelText('Pickup Point') as HTMLSelectElement;
+    expect(screen.getByRole('option', { name: 'Makati Hub' })).toBeTruthy();
+    expect(screen.getByRole('option', { name: 'BGC Depot' })).toBeTruthy();
+
+    fireEvent.change(pickupSelect, { target: { value: 'MAKATI_HUB' } });
+    fireEvent.click(screen.getByRole('button', { name: /Submit Request/ }));
+
+    await waitFor(() =>
+      expect(onSubmit).toHaveBeenCalledWith({
+        loading_list: [{ pickup_point: 'MAKATI_HUB' }],
+      }),
+    );
+  });
+
+  it('allows adding and configuring LOV row fields in FormBuilderPage', async () => {
+    const schema = {
+      key: 'loading-test',
+      name: 'Loading Test',
+      version: 1,
+      status: 'draft',
+      sections: [
+        {
+          id: 'general',
+          title: 'General',
+          fields: [
+            {
+              id: 'loading_list',
+              key: 'loading_list',
+              type: 'repeater',
+              label: 'Loading List',
+              section: 'general',
+              minRows: 0,
+              rowFields: [
+                {
+                  id: 'row-1',
+                  key: 'item_1',
+                  type: 'text',
+                  label: 'New row field',
+                  section: 'general',
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    let savedSchema = schema;
+    mocks.apiFetch.mockImplementation(async (url: string, init?: RequestInit) => ({
+      ok: true,
+      status: 200,
+      json: async () => {
+        if (init?.method === 'PUT') {
+          savedSchema = JSON.parse(String(init.body)).schema;
+          return { id: 'draft-id', version: 1 };
+        }
+        if (url === '/api/forms') return [];
+        return {
+          id: 'definition-id',
+          name: 'Loading Test',
+          versions: [
+            {
+              id: 'draft-id',
+              version: 1,
+              status: 'draft',
+              schema: savedSchema,
+              workflow: TSRF_WORKFLOW,
+            },
+          ],
+        };
+      },
+    }));
+
+    render(
+      <MemoryRouter initialEntries={['/form-builder/forms/loading-test']}>
+        <FormBuilderPage />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: /Data & Logic/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Add LOV Field/ }));
+
+    const lovSelect = screen.getByLabelText('Repeater field 2 LOV list') as HTMLSelectElement;
+    fireEvent.change(lovSelect, { target: { value: 'PICKUP_POINT' } });
+
+    const lovLabelInput = screen.getByLabelText('Repeater field 2 label') as HTMLInputElement;
+    expect(lovLabelInput.value).toBe('Pickup Point');
+
+    const row1TypeSelect = screen.getByLabelText('Repeater field 1 type') as HTMLSelectElement;
+    fireEvent.change(row1TypeSelect, { target: { value: 'lookup' } });
+    const row1LovSelect = screen.getByLabelText('Repeater field 1 LOV list') as HTMLSelectElement;
+    fireEvent.change(row1LovSelect, { target: { value: 'ENTITIES' } });
+
+    await waitFor(
+      () => {
+        expect(mocks.apiFetch.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(true);
+      },
+      { timeout: 5000 },
+    );
+
+    const saves = mocks.apiFetch.mock.calls.filter(([, init]) => init?.method === 'PUT');
+    const lastSavedBody = JSON.parse(String(saves[saves.length - 1][1].body));
+    const savedRowFields = lastSavedBody.schema.sections[0].fields[0].rowFields;
+
+    expect(savedRowFields).toHaveLength(2);
+    expect(savedRowFields[0]).toMatchObject({
+      type: 'lookup',
+      label: 'Entities',
+      dataSource: { kind: 'lov', listCode: 'ENTITIES' },
+    });
+    expect(savedRowFields[1]).toMatchObject({
+      type: 'lookup',
+      label: 'Pickup Point',
+      key: 'pickup_point',
+      dataSource: { kind: 'lov', listCode: 'PICKUP_POINT' },
+    });
+  }, 15000);
 });

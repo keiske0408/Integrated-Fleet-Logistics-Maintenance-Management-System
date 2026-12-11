@@ -115,6 +115,18 @@ function toFieldKeySlug(label: string, fallback: string): string {
   return slug || fallback;
 }
 
+const REPEATER_ROW_FIELD_TYPES: Array<{ type: FieldType; label: string }> = [
+  { type: 'text', label: 'Text' },
+  { type: 'textarea', label: 'Long Text' },
+  { type: 'number', label: 'Number' },
+  { type: 'date', label: 'Date' },
+  { type: 'time', label: 'Time' },
+  { type: 'select', label: 'Select Dropdown' },
+  { type: 'checkbox', label: 'Checkbox' },
+  { type: 'lookup', label: 'LOV Lookup' },
+  { type: 'entity_lookup', label: 'Entity Lookup' },
+];
+
 function makeUniqueFieldKey(
   baseKey: string,
   excludeFieldId: string,
@@ -132,6 +144,29 @@ function makeUniqueFieldKey(
   if (!existingKeys.has(baseKey)) return baseKey;
   let suffix = 2;
   while (existingKeys.has(`${baseKey}_${suffix}`)) {
+    suffix += 1;
+  }
+  return `${baseKey}_${suffix}`;
+}
+
+function makeUniqueRowFieldKey(
+  baseKey: string,
+  excludeRowFieldId: string,
+  rowFields: FormField[],
+  repeaterKey: string,
+  reservedKeys?: Set<string>,
+): string {
+  const existingKeys = new Set<string>();
+  rowFields.forEach((field) => {
+    if (field.id !== excludeRowFieldId && field.key) {
+      existingKeys.add(field.key);
+    }
+  });
+  const isTaken = (candidate: string) =>
+    existingKeys.has(candidate) || Boolean(reservedKeys?.has(`${repeaterKey}.${candidate}`));
+  if (!isTaken(baseKey)) return baseKey;
+  let suffix = 2;
+  while (isTaken(`${baseKey}_${suffix}`)) {
     suffix += 1;
   }
   return `${baseKey}_${suffix}`;
@@ -1641,6 +1676,52 @@ export function FormBuilderPage() {
       }
     }
     updateField({ label: newLabel });
+  };
+  const updateRepeaterRowField = (index: number, updater: (item: FormField) => FormField) => {
+    if (!selectedField || selectedField.type !== 'repeater') return;
+    updateField({
+      rowFields: (selectedField.rowFields ?? []).map((item, itemIndex) =>
+        itemIndex === index ? updater(item) : item,
+      ),
+    });
+  };
+  const addRepeaterRowField = (type: FieldType = 'text') => {
+    if (!selectedField || selectedField.type !== 'repeater') return;
+    const existingRows = selectedField.rowFields ?? [];
+    const newId = `${selectedField.id}-row-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+    const defaultLabel = type === 'lookup' ? 'New LOV field' : 'New row field';
+    const baseSlug = type === 'lookup' ? 'lov_field' : 'item';
+    const nextKey = makeUniqueRowFieldKey(
+      baseSlug,
+      '',
+      existingRows,
+      selectedField.key,
+      publishedFieldKeys,
+    );
+    autoKeyFieldIdsRef.current.add(newId);
+    updateField({
+      rowFields: [
+        ...existingRows,
+        {
+          id: newId,
+          key: nextKey,
+          type,
+          label: defaultLabel,
+          section: selectedField.section,
+          ...(type === 'select' ? { options: [{ value: 'option_1', label: 'Option 1' }] } : {}),
+          ...(type === 'entity_lookup'
+            ? {
+                dataSource: {
+                  kind: 'entity' as const,
+                  entity: 'vehicles' as const,
+                  valueField: 'id' as const,
+                  labelField: 'plateNumber' as const,
+                },
+              }
+            : {}),
+        },
+      ],
+    });
   };
   const updateWorkflow = (updates: Partial<FormWorkflow>) =>
     setWorkflow((current) => ({ ...current, ...updates }));
@@ -3430,64 +3511,304 @@ export function FormBuilderPage() {
                               <label className="block text-xs font-semibold">
                                 Repeater Row Columns
                               </label>
-                              {selectedField.rowFields?.map((rowField, index) => (
-                                <div key={rowField.id} className="flex items-center gap-1.5">
-                                  <Input
-                                    aria-label={`Repeater field ${index + 1} label`}
-                                    value={rowField.label}
-                                    className="text-xs h-8"
-                                    onChange={(event) =>
-                                      updateField({
-                                        rowFields: selectedField.rowFields?.map(
-                                          (item, itemIndex) =>
-                                            itemIndex === index
-                                              ? { ...item, label: event.target.value }
-                                              : item,
-                                        ),
-                                      })
-                                    }
-                                  />
-                                  <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="icon"
-                                    className="h-8 w-8 text-destructive hover:bg-destructive/10"
-                                    title={`Remove ${rowField.label}`}
-                                    onClick={() =>
-                                      updateField({
-                                        rowFields: selectedField.rowFields?.filter(
-                                          (_, itemIndex) => itemIndex !== index,
-                                        ),
-                                      })
-                                    }
+                              {selectedField.rowFields?.map((rowField, index) => {
+                                const rowFieldPath = `${selectedField.key}.${rowField.key}`;
+                                const isRowPublished =
+                                  publishedFieldKeys.has(rowFieldPath) ||
+                                  publishedFieldIds.has(rowField.id);
+                                return (
+                                  <div
+                                    key={rowField.id}
+                                    className="rounded-lg border border-border/70 bg-muted/20 p-2.5 space-y-2"
                                   >
-                                    <Trash2 className="h-3.5 w-3.5" />
-                                  </Button>
-                                </div>
-                              ))}
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                className="w-full text-xs h-7 border-dashed"
-                                onClick={() =>
-                                  updateField({
-                                    rowFields: [
-                                      ...(selectedField.rowFields ?? []),
-                                      {
-                                        id: `${selectedField.id}-row-${Date.now()}`,
-                                        key: `item_${(selectedField.rowFields?.length ?? 0) + 1}`,
-                                        type: 'text',
-                                        label: 'New row field',
-                                        section: selectedField.section,
-                                      },
-                                    ],
-                                  })
-                                }
-                              >
-                                <Plus className="h-3 w-3 mr-1" />
-                                Add Row Field
-                              </Button>
+                                    <div className="flex items-center gap-1.5">
+                                      <Input
+                                        aria-label={`Repeater field ${index + 1} label`}
+                                        placeholder="Column label"
+                                        value={rowField.label}
+                                        className="text-xs h-8 bg-background"
+                                        onChange={(event) => {
+                                          const nextLabel = event.target.value;
+                                          const canAutoSlug =
+                                            !isRowPublished &&
+                                            autoKeyFieldIdsRef.current.has(rowField.id) &&
+                                            nextLabel.trim().length > 0;
+                                          updateRepeaterRowField(index, (item) => ({
+                                            ...item,
+                                            label: nextLabel,
+                                            ...(canAutoSlug
+                                              ? {
+                                                  key: makeUniqueRowFieldKey(
+                                                    toFieldKeySlug(nextLabel.trim(), item.type),
+                                                    item.id,
+                                                    selectedField.rowFields ?? [],
+                                                    selectedField.key,
+                                                    publishedFieldKeys,
+                                                  ),
+                                                }
+                                              : {}),
+                                          }));
+                                        }}
+                                      />
+                                      <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="icon"
+                                        className="h-8 w-8 shrink-0 text-destructive hover:bg-destructive/10"
+                                        title={`Remove ${rowField.label}`}
+                                        onClick={() =>
+                                          updateField({
+                                            rowFields: selectedField.rowFields?.filter(
+                                              (_, itemIndex) => itemIndex !== index,
+                                            ),
+                                          })
+                                        }
+                                      >
+                                        <Trash2 className="h-3.5 w-3.5" />
+                                      </Button>
+                                    </div>
+                                    <div className="flex items-center gap-2">
+                                      <Select
+                                        aria-label={`Repeater field ${index + 1} type`}
+                                        value={rowField.type}
+                                        className="h-8 flex-1 text-xs bg-background"
+                                        onChange={(event) => {
+                                          const nextType = event.target.value as FieldType;
+                                          updateRepeaterRowField(index, (item) => ({
+                                            ...item,
+                                            type: nextType,
+                                            dataSource:
+                                              nextType === 'lookup'
+                                                ? item.dataSource?.kind === 'lov'
+                                                  ? item.dataSource
+                                                  : undefined
+                                                : nextType === 'entity_lookup'
+                                                  ? item.dataSource?.kind === 'entity'
+                                                    ? item.dataSource
+                                                    : {
+                                                        kind: 'entity',
+                                                        entity: 'vehicles',
+                                                        valueField: 'id',
+                                                        labelField: 'plateNumber',
+                                                      }
+                                                  : undefined,
+                                            options:
+                                              nextType === 'select'
+                                                ? item.options?.length
+                                                  ? item.options
+                                                  : [{ value: 'option_1', label: 'Option 1' }]
+                                                : undefined,
+                                          }));
+                                        }}
+                                      >
+                                        {REPEATER_ROW_FIELD_TYPES.map((option) => (
+                                          <option key={option.type} value={option.type}>
+                                            {option.label}
+                                          </option>
+                                        ))}
+                                        {!REPEATER_ROW_FIELD_TYPES.some(
+                                          (option) => option.type === rowField.type,
+                                        ) && (
+                                          <option value={rowField.type}>
+                                            {PALETTE_META[rowField.type]?.label ?? rowField.type}
+                                          </option>
+                                        )}
+                                      </Select>
+                                      <label className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground shrink-0 cursor-pointer select-none">
+                                        <input
+                                          type="checkbox"
+                                          aria-label={`Repeater field ${index + 1} required`}
+                                          checked={Boolean(rowField.required)}
+                                          onChange={(event) =>
+                                            updateRepeaterRowField(index, (item) => ({
+                                              ...item,
+                                              required: event.target.checked,
+                                            }))
+                                          }
+                                          className="rounded border-input"
+                                        />
+                                        Required
+                                      </label>
+                                    </div>
+                                    {rowField.type === 'lookup' && (
+                                      <div className="space-y-1">
+                                        <label
+                                          htmlFor={`repeater-row-lov-${rowField.id}`}
+                                          className="block text-[11px] font-medium text-muted-foreground"
+                                        >
+                                          Reference Data List (LOV)
+                                        </label>
+                                        <Select
+                                          id={`repeater-row-lov-${rowField.id}`}
+                                          aria-label={`Repeater field ${index + 1} LOV list`}
+                                          value={
+                                            rowField.dataSource?.kind === 'lov'
+                                              ? rowField.dataSource.listCode
+                                              : ''
+                                          }
+                                          className="h-8 text-xs bg-background"
+                                          onChange={(event) => {
+                                            const listCode = event.target.value;
+                                            const chosenList = lists.find(
+                                              (list) => list.code === listCode,
+                                            );
+                                            const isDefaultLabel =
+                                              !rowField.label.trim() ||
+                                              rowField.label === 'New row field' ||
+                                              rowField.label === 'New LOV field';
+                                            updateRepeaterRowField(index, (item) => ({
+                                              ...item,
+                                              ...(chosenList && isDefaultLabel
+                                                ? {
+                                                    label: chosenList.name,
+                                                    ...(!isRowPublished &&
+                                                    autoKeyFieldIdsRef.current.has(item.id)
+                                                      ? {
+                                                          key: makeUniqueRowFieldKey(
+                                                            toFieldKeySlug(
+                                                              chosenList.name,
+                                                              'lookup',
+                                                            ),
+                                                            item.id,
+                                                            selectedField.rowFields ?? [],
+                                                            selectedField.key,
+                                                            publishedFieldKeys,
+                                                          ),
+                                                        }
+                                                      : {}),
+                                                  }
+                                                : {}),
+                                              dataSource: listCode
+                                                ? { kind: 'lov', listCode }
+                                                : undefined,
+                                            }));
+                                          }}
+                                        >
+                                          <option value="">Choose a Reference Data List...</option>
+                                          {lists.map((list) => (
+                                            <option key={list.code} value={list.code}>
+                                              {list.name}
+                                            </option>
+                                          ))}
+                                        </Select>
+                                        {rowField.dataSource?.kind !== 'lov' && (
+                                          <p className="text-[10px] text-amber-600 dark:text-amber-400">
+                                            Choose an LOV list to populate options for this column.
+                                          </p>
+                                        )}
+                                      </div>
+                                    )}
+                                    {rowField.type === 'select' && (
+                                      <FieldOptionsEditor
+                                        key={rowField.id}
+                                        options={rowField.options ?? []}
+                                        onChange={(options) =>
+                                          updateRepeaterRowField(index, (item) => ({
+                                            ...item,
+                                            options,
+                                          }))
+                                        }
+                                      />
+                                    )}
+                                    {rowField.type === 'entity_lookup' && (
+                                      <div className="space-y-1">
+                                        <label
+                                          htmlFor={`repeater-row-entity-${rowField.id}`}
+                                          className="block text-[11px] font-medium text-muted-foreground"
+                                        >
+                                          Entity Source
+                                        </label>
+                                        <Select
+                                          id={`repeater-row-entity-${rowField.id}`}
+                                          aria-label={`Repeater field ${index + 1} entity source`}
+                                          value={
+                                            rowField.dataSource?.kind === 'entity'
+                                              ? rowField.dataSource.entity
+                                              : 'vehicles'
+                                          }
+                                          className="h-8 text-xs bg-background"
+                                          onChange={(event) => {
+                                            const nextEntity = event.target.value;
+                                            let dataSource: FormField['dataSource'];
+                                            if (nextEntity === 'drivers') {
+                                              dataSource = {
+                                                kind: 'entity',
+                                                entity: 'drivers',
+                                                valueField: 'id',
+                                                labelField: 'name',
+                                              };
+                                            } else if (nextEntity === 'pins') {
+                                              dataSource = {
+                                                kind: 'entity',
+                                                entity: 'pins',
+                                                valueField: 'id',
+                                                labelField: 'pinNumber',
+                                              };
+                                            } else if (nextEntity === 'pin_budget_items') {
+                                              const firstPinField = fields.find(
+                                                (candidate) =>
+                                                  candidate.key !== selectedField.key &&
+                                                  candidate.dataSource?.kind === 'entity' &&
+                                                  candidate.dataSource.entity === 'pins',
+                                              );
+                                              dataSource = {
+                                                kind: 'entity',
+                                                entity: 'pin_budget_items',
+                                                valueField: 'id',
+                                                labelField: 'description',
+                                                filterByForm: 'TSRF',
+                                                ...(firstPinField
+                                                  ? { dependsOnField: firstPinField.key }
+                                                  : {}),
+                                              };
+                                            } else {
+                                              dataSource = {
+                                                kind: 'entity',
+                                                entity: 'vehicles',
+                                                valueField: 'id',
+                                                labelField: 'plateNumber',
+                                              };
+                                            }
+                                            updateRepeaterRowField(index, (item) => ({
+                                              ...item,
+                                              dataSource,
+                                            }));
+                                          }}
+                                        >
+                                          <option value="vehicles">Active fleet vehicles</option>
+                                          <option value="drivers">Active drivers</option>
+                                          <option value="pins">Active Project PINs</option>
+                                          <option value="pin_budget_items">
+                                            PIN Budget Items (BOQ)
+                                          </option>
+                                        </Select>
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                              <div className="grid grid-cols-2 gap-1.5">
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  className="w-full text-xs h-7 border-dashed"
+                                  onClick={() => addRepeaterRowField('text')}
+                                >
+                                  <Plus className="h-3 w-3 mr-1" />
+                                  Add Row Field
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  className="w-full text-xs h-7 border-dashed"
+                                  onClick={() => addRepeaterRowField('lookup')}
+                                >
+                                  <Plus className="h-3 w-3 mr-1" />
+                                  Add LOV Field
+                                </Button>
+                              </div>
                             </div>
                           </div>
                         )}

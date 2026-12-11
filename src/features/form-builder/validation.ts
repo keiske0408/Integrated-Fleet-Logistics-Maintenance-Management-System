@@ -210,6 +210,13 @@ export function validateFormDefinition(
     ) {
       errors.push(`Repeater field "${field.label}" maximum rows cannot be below minimum rows.`);
     }
+    if (
+      field.type === 'lookup' &&
+      field.dataSource?.kind !== 'lov' &&
+      (!Array.isArray(field.options) || field.options.length === 0)
+    ) {
+      errors.push(`Lookup field "${field.label}" needs a Reference Data List (LOV).`);
+    }
     if (field.dataSource?.kind === 'lov' && !availableLovCodes.has(field.dataSource.listCode)) {
       errors.push(
         `Field "${field.label}" references unknown LOV list "${field.dataSource.listCode}".`,
