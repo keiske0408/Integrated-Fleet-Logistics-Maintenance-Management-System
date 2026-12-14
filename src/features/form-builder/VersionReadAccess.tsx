@@ -59,7 +59,7 @@ export function VersionReadAccess({
   }, [versionId, reload, workflow.initialStage]);
   const flatten = (fields: FormField[], prefix = ''): Array<{ path: string; label: string }> =>
     fields.flatMap((field) => {
-      if (field.type === 'notice') return [];
+      if (field.type === 'notice' || field.type === 'heading') return [];
       const path = prefix ? `${prefix}.${field.key}` : field.key;
       return [{ path, label: field.label }, ...flatten(field.rowFields ?? [], path)];
     });
@@ -140,10 +140,7 @@ export function VersionReadAccess({
           </div>
           <div className="grid gap-2 sm:grid-cols-2 pt-1">
             {Array.from({ length: 6 }).map((_, i) => (
-              <div
-                key={i}
-                className="flex items-center gap-2.5 border-b border-border/50 py-2.5"
-              >
+              <div key={i} className="flex items-center gap-2.5 border-b border-border/50 py-2.5">
                 <div className="h-4 w-4 rounded bg-muted/60 shrink-0 animate-pulse" />
                 <div className="flex-1 space-y-1">
                   <div

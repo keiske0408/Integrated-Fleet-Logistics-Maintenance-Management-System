@@ -34,7 +34,7 @@ export function diffFormWorkflows(
   after: FormWorkflow,
 ): FormVersionChange[] {
   if (!before) return [];
-  return (['initialStage', 'stages', 'transitions', 'cutoff'] as const)
+  return (['initialStage', 'statusListCode', 'stages', 'transitions', 'cutoff'] as const)
     .filter((property) => JSON.stringify(before[property]) !== JSON.stringify(after[property]))
     .map((property) => ({ kind: 'workflow', action: 'changed', path: property }));
 }

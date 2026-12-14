@@ -9,10 +9,18 @@ import {
   Trash2,
   UserCheck,
 } from 'lucide-react';
+import { useOptionalLov } from '@/features/lov';
 import { apiFetch } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { MultiSelect, type MultiSelectOption } from '@/components/ui/multi-select';
 import { Select } from '@/components/ui/select';
@@ -47,15 +55,31 @@ export const STATUS_CATEGORIES: SystemStatusCategory[] = [
   'cancelled',
 ];
 
-const STATUS_STYLES: Record<SystemStatusCategory, string> = {
-  draft: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300',
-  in_review: 'bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300',
-  returned: 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300',
-  approved: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300',
-  in_progress: 'bg-violet-100 text-violet-700 dark:bg-violet-950 dark:text-violet-300',
-  completed: 'bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300',
-  rejected: 'bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300',
-  cancelled: 'bg-zinc-200 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300',
+const COLOR_PILL_STYLES: Record<string, string> = {
+  slate: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300',
+  blue: 'bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300',
+  amber: 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300',
+  emerald: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300',
+  violet: 'bg-violet-100 text-violet-700 dark:bg-violet-950 dark:text-violet-300',
+  green: 'bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300',
+  red: 'bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300',
+  zinc: 'bg-zinc-200 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300',
+  orange: 'bg-orange-100 text-orange-800 dark:bg-orange-950 dark:text-orange-300',
+  purple: 'bg-purple-100 text-purple-700 dark:bg-purple-950 dark:text-purple-300',
+  rose: 'bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300',
+  teal: 'bg-teal-100 text-teal-700 dark:bg-teal-950 dark:text-teal-300',
+  indigo: 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300',
+};
+
+const STATUS_STYLES: Record<string, string> = {
+  draft: COLOR_PILL_STYLES.slate,
+  in_review: COLOR_PILL_STYLES.blue,
+  returned: COLOR_PILL_STYLES.amber,
+  approved: COLOR_PILL_STYLES.emerald,
+  in_progress: COLOR_PILL_STYLES.violet,
+  completed: COLOR_PILL_STYLES.green,
+  rejected: COLOR_PILL_STYLES.red,
+  cancelled: COLOR_PILL_STYLES.zinc,
 };
 
 const ROUTING_HELP: Record<string, string> = {
@@ -67,14 +91,18 @@ const ROUTING_HELP: Record<string, string> = {
 const statusLabel = (status: string) =>
   status.replaceAll('_', ' ').replace(/^\w/, (char) => char.toUpperCase());
 
-const StatusPill: React.FC<{ status: SystemStatusCategory }> = ({ status }) => (
+const StatusPill: React.FC<{ status: string; label?: string; color?: string }> = ({
+  status,
+  label,
+  color,
+}) => (
   <span
     className={cn(
       'inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium',
-      STATUS_STYLES[status] ?? STATUS_STYLES.draft,
+      (color && COLOR_PILL_STYLES[color]) ?? STATUS_STYLES[status] ?? COLOR_PILL_STYLES.slate,
     )}
   >
-    {statusLabel(status)}
+    {label ?? statusLabel(status)}
   </span>
 );
 
@@ -91,6 +119,39 @@ export interface WorkflowStageMatrixProps {
 
 export const WorkflowStageMatrix: React.FC<WorkflowStageMatrixProps> = React.memo(
   ({ workflow, fields, updateWorkflow, updateStage, updateTransition }) => {
+    const lov = useOptionalLov();
+    const statusListCode = workflow.statusListCode?.trim() || 'WORKFLOW_STATUSES';
+
+    const availableStatusLists = useMemo(() => {
+      if (!lov) {
+        return [{ code: 'WORKFLOW_STATUSES', name: 'Workflow Statuses' }];
+      }
+      return lov.lists
+        .filter((list) => list.status === 'active')
+        .map((list) => ({ code: list.code, name: list.name }));
+    }, [lov]);
+
+    const statusOptions = useMemo(() => {
+      if (!lov) {
+        return STATUS_CATEGORIES.map((code) => ({
+          code,
+          label: statusLabel(code),
+          color: undefined as string | undefined,
+        }));
+      }
+      const items = lov.getActiveItems(statusListCode);
+      return items.map((item) => ({
+        code: item.code,
+        label: item.label,
+        color: typeof item.attrs?.color === 'string' ? item.attrs.color : undefined,
+      }));
+    }, [lov, statusListCode]);
+
+    const statusOptionMap = useMemo(
+      () => new Map(statusOptions.map((opt) => [opt.code, opt])),
+      [statusOptions],
+    );
+
     const [usersList, setUsersList] = useState<
       Array<{ id: string; name: string; email: string; role: string }>
     >([]);
@@ -102,6 +163,48 @@ export const WorkflowStageMatrix: React.FC<WorkflowStageMatrixProps> = React.mem
       value: string;
       error?: string;
     } | null>(null);
+    const [isAddStageOpen, setIsAddStageOpen] = useState(false);
+    const [stageDraft, setStageDraft] = useState<{
+      label: string;
+      customKey: string;
+      isCustomizingKey: boolean;
+      statusCategory: SystemStatusCategory;
+      approverScope: 'any_in_role' | 'department_head' | 'specific_user';
+      assignedUserId: string;
+      makeInitial: boolean;
+      errors: { label?: string; key?: string; assignedUserId?: string };
+    }>({
+      label: '',
+      customKey: '',
+      isCustomizingKey: false,
+      statusCategory: 'in_review',
+      approverScope: 'any_in_role',
+      assignedUserId: '',
+      makeInitial: false,
+      errors: {},
+    });
+    const [isAddTransitionOpen, setIsAddTransitionOpen] = useState(false);
+    const [transitionDraft, setTransitionDraft] = useState<{
+      from: string;
+      to: string;
+      roles: string[];
+      requiredFields: string[];
+      notifyByEmail: boolean;
+      notifyTargets: WorkflowNotifyTarget[];
+      emailSubjectTemplate: string;
+      reasonRequired: boolean;
+      errors: { stages?: string; roles?: string; notifyTargets?: string; reasonRequired?: string };
+    }>({
+      from: '',
+      to: '',
+      roles: [],
+      requiredFields: [],
+      notifyByEmail: false,
+      notifyTargets: ['requestor', 'target_stage_roles'],
+      emailSubjectTemplate: '',
+      reasonRequired: false,
+      errors: {},
+    });
 
     useEffect(() => {
       let cancelled = false;
@@ -142,7 +245,7 @@ export const WorkflowStageMatrix: React.FC<WorkflowStageMatrixProps> = React.mem
     const fieldOptions = useMemo<MultiSelectOption[]>(
       () =>
         fields
-          .filter((field) => field.type !== 'notice')
+          .filter((field) => field.type !== 'notice' && field.type !== 'heading')
           .map((field) => ({ value: field.key, label: field.label || field.key })),
       [fields],
     );
@@ -189,6 +292,165 @@ export const WorkflowStageMatrix: React.FC<WorkflowStageMatrixProps> = React.mem
       setKeyEditor(null);
     };
 
+    const openAddStageModal = () => {
+      const defaultStatus = statusOptions.some((opt) => opt.code === 'in_review')
+        ? 'in_review'
+        : (statusOptions[0]?.code ?? 'in_review');
+      setStageDraft({
+        label: '',
+        customKey: '',
+        isCustomizingKey: false,
+        statusCategory: defaultStatus,
+        approverScope: 'any_in_role',
+        assignedUserId: '',
+        makeInitial: false,
+        errors: {},
+      });
+      setIsAddStageOpen(true);
+    };
+
+    const derivedStageKey = useMemo(
+      () =>
+        uniqueStageKey(
+          stageDraft.label.trim() || 'new_stage',
+          workflow.stages.map((stage) => stage.id),
+        ),
+      [stageDraft.label, workflow.stages],
+    );
+
+    const handleCreateStage = (event: React.FormEvent) => {
+      event.preventDefault();
+      const trimmedLabel = stageDraft.label.trim();
+      const nextErrors: { label?: string; key?: string; assignedUserId?: string } = {};
+
+      if (!trimmedLabel) {
+        nextErrors.label = 'Stage name is required.';
+      }
+
+      let finalKey = uniqueStageKey(
+        trimmedLabel || 'new_stage',
+        workflow.stages.map((stage) => stage.id),
+      );
+      if (stageDraft.isCustomizingKey) {
+        const slug = slugifyStageKey(stageDraft.customKey);
+        if (!slug) {
+          nextErrors.key = 'Use letters, numbers, or underscores.';
+        } else if (workflow.stages.some((item) => item.id === slug)) {
+          nextErrors.key = `Another stage already uses “${slug}”.`;
+        } else {
+          finalKey = slug;
+        }
+      }
+
+      if (stageDraft.approverScope === 'specific_user' && !stageDraft.assignedUserId) {
+        nextErrors.assignedUserId = 'Select the person who handles this stage.';
+      }
+
+      if (Object.keys(nextErrors).length > 0) {
+        setStageDraft((prev) => ({ ...prev, errors: nextErrors }));
+        return;
+      }
+
+      const nextStage: FormWorkflow['stages'][number] = {
+        id: finalKey,
+        label: trimmedLabel,
+        statusCategory: stageDraft.statusCategory,
+        ...(stageDraft.approverScope !== 'any_in_role'
+          ? { approverScope: stageDraft.approverScope }
+          : {}),
+        ...(stageDraft.approverScope === 'specific_user'
+          ? { assignedUserId: stageDraft.assignedUserId }
+          : {}),
+      };
+
+      updateWorkflow({
+        stages: [...workflow.stages, nextStage],
+        ...(stageDraft.makeInitial ? { initialStage: finalKey } : {}),
+      });
+      setIsAddStageOpen(false);
+    };
+
+    const openAddTransitionModal = () => {
+      const defaultFrom = workflow.stages[0]?.id ?? '';
+      const defaultTo = workflow.stages[1]?.id ?? defaultFrom;
+      const targetStage = workflow.stages.find((stage) => stage.id === defaultTo);
+      const needsReason = ['returned', 'rejected', 'cancelled'].includes(
+        targetStage?.statusCategory ?? '',
+      );
+      setTransitionDraft({
+        from: defaultFrom,
+        to: defaultTo,
+        roles: [],
+        requiredFields: [],
+        notifyByEmail: false,
+        notifyTargets: ['requestor', 'target_stage_roles'],
+        emailSubjectTemplate: '',
+        reasonRequired: needsReason,
+        errors: {},
+      });
+      setIsAddTransitionOpen(true);
+    };
+
+    const handleCreateTransition = (event: React.FormEvent) => {
+      event.preventDefault();
+      const targetStage = workflow.stages.find((stage) => stage.id === transitionDraft.to);
+      const requiresReason = ['returned', 'rejected', 'cancelled'].includes(
+        targetStage?.statusCategory ?? '',
+      );
+      const nextErrors: {
+        stages?: string;
+        roles?: string;
+        notifyTargets?: string;
+        reasonRequired?: string;
+      } = {};
+
+      if (
+        !transitionDraft.from ||
+        !transitionDraft.to ||
+        transitionDraft.from === transitionDraft.to
+      ) {
+        nextErrors.stages = 'From and To must be different stages.';
+      }
+      if (transitionDraft.roles.length === 0) {
+        nextErrors.roles = 'Pick at least one role. Otherwise nobody can perform this step.';
+      }
+      if (transitionDraft.notifyByEmail && transitionDraft.notifyTargets.length === 0) {
+        nextErrors.notifyTargets = 'Select at least one notification recipient.';
+      }
+      if (requiresReason && !transitionDraft.reasonRequired) {
+        nextErrors.reasonRequired =
+          'Transitions to Returned, Rejected, or Cancelled stages must ask for a reason.';
+      }
+
+      if (Object.keys(nextErrors).length > 0) {
+        setTransitionDraft((prev) => ({ ...prev, errors: nextErrors }));
+        return;
+      }
+
+      const trimmedSubject = transitionDraft.emailSubjectTemplate.trim();
+      const nextTransition: FormWorkflow['transitions'][number] = {
+        from: transitionDraft.from,
+        to: transitionDraft.to,
+        roles: transitionDraft.roles,
+        ...(transitionDraft.requiredFields.length > 0
+          ? { requiredFields: transitionDraft.requiredFields }
+          : {}),
+        ...(transitionDraft.notifyByEmail
+          ? {
+              notifyByEmail: true,
+              notifyTargets: transitionDraft.notifyTargets,
+              ...(trimmedSubject ? { emailSubjectTemplate: trimmedSubject } : {}),
+            }
+          : {}),
+        ...(transitionDraft.reasonRequired ? { reasonRequired: true } : {}),
+      };
+
+      updateWorkflow({
+        transitions: [...workflow.transitions, nextTransition],
+      });
+      setIsAddTransitionOpen(false);
+    };
+
     const removeStage = (index: number) => {
       const stage = workflow.stages[index];
       const remaining = workflow.stages.filter((_, stageIndex) => stageIndex !== index);
@@ -230,50 +492,67 @@ export const WorkflowStageMatrix: React.FC<WorkflowStageMatrixProps> = React.mem
                     The steps a request moves through, in order
                   </p>
                 </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    const id = uniqueStageKey(
-                      'New Stage',
-                      workflow.stages.map((stage) => stage.id),
-                    );
-                    autoKeyIds.current.add(id);
-                    updateWorkflow({
-                      stages: [
-                        ...workflow.stages,
-                        { id, label: 'New Stage', statusCategory: 'in_review' },
-                      ],
-                    });
-                  }}
-                >
+                <Button type="button" variant="outline" size="sm" onClick={openAddStageModal}>
                   <Plus className="mr-1.5 h-3.5 w-3.5" />
                   Add Stage
                 </Button>
               </CardHeader>
               <CardContent className="space-y-4">
-                <div>
-                  <label
-                    htmlFor="workflow-initial-stage"
-                    className="mb-1 block text-xs font-semibold"
-                  >
-                    Starting stage
-                  </label>
-                  <Select
-                    id="workflow-initial-stage"
-                    value={workflow.initialStage}
-                    onChange={(event) => updateWorkflow({ initialStage: event.target.value })}
-                  >
-                    {workflow.stages.map((stage) => (
-                      <option key={stage.id} value={stage.id}>
-                        {stage.label}
-                      </option>
-                    ))}
-                  </Select>
-                  <p className="mt-1 text-[11px] text-muted-foreground">
-                    Where a request lands right after it is submitted.
-                  </p>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label
+                      htmlFor="workflow-initial-stage"
+                      className="mb-1 block text-xs font-semibold"
+                    >
+                      Starting stage
+                    </label>
+                    <Select
+                      id="workflow-initial-stage"
+                      value={workflow.initialStage}
+                      onChange={(event) => updateWorkflow({ initialStage: event.target.value })}
+                    >
+                      {workflow.stages.map((stage) => (
+                        <option key={stage.id} value={stage.id}>
+                          {stage.label}
+                        </option>
+                      ))}
+                    </Select>
+                    <p className="mt-1 text-[11px] text-muted-foreground">
+                      Where a request lands right after it is submitted.
+                    </p>
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="workflow-status-list"
+                      className="mb-1 block text-xs font-semibold"
+                    >
+                      Status reference list
+                    </label>
+                    <Select
+                      id="workflow-status-list"
+                      value={statusListCode}
+                      onChange={(event) => updateWorkflow({ statusListCode: event.target.value })}
+                    >
+                      {!availableStatusLists.some((l) => l.code === statusListCode) && (
+                        <option value={statusListCode}>{statusListCode} (not found)</option>
+                      )}
+                      {availableStatusLists.map((list) => (
+                        <option key={list.code} value={list.code}>
+                          {list.name} ({list.code})
+                        </option>
+                      ))}
+                    </Select>
+                    {lov && statusOptions.length === 0 ? (
+                      <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-400">
+                        Selected reference list has no active items. Add active items in Reference
+                        Data.
+                      </p>
+                    ) : (
+                      <p className="mt-1 text-[11px] text-muted-foreground">
+                        Items from this Reference Data list populate stage statuses.
+                      </p>
+                    )}
+                  </div>
                 </div>
                 <ol className="space-y-3">
                   {workflow.stages.map((stage, index) => {
@@ -298,7 +577,11 @@ export const WorkflowStageMatrix: React.FC<WorkflowStageMatrixProps> = React.mem
                               Start
                             </span>
                           )}
-                          <StatusPill status={stage.statusCategory} />
+                          <StatusPill
+                            status={stage.statusCategory}
+                            label={statusOptionMap.get(stage.statusCategory)?.label}
+                            color={statusOptionMap.get(stage.statusCategory)?.color}
+                          />
                           <Button
                             type="button"
                             variant="ghost"
@@ -349,9 +632,15 @@ export const WorkflowStageMatrix: React.FC<WorkflowStageMatrixProps> = React.mem
                                   })
                                 }
                               >
-                                {STATUS_CATEGORIES.map((status) => (
-                                  <option key={status} value={status}>
-                                    {statusLabel(status)}
+                                {stage.statusCategory &&
+                                  !statusOptionMap.has(stage.statusCategory) && (
+                                    <option value={stage.statusCategory}>
+                                      {statusLabel(stage.statusCategory)} (not in selected list)
+                                    </option>
+                                  )}
+                                {statusOptions.map((opt) => (
+                                  <option key={opt.code} value={opt.code}>
+                                    {opt.label}
                                   </option>
                                 ))}
                               </Select>
@@ -596,14 +885,7 @@ export const WorkflowStageMatrix: React.FC<WorkflowStageMatrixProps> = React.mem
                   variant="outline"
                   size="sm"
                   disabled={workflow.stages.length < 2}
-                  onClick={() =>
-                    updateWorkflow({
-                      transitions: [
-                        ...workflow.transitions,
-                        { from: workflow.stages[0].id, to: workflow.stages[1].id, roles: [] },
-                      ],
-                    })
-                  }
+                  onClick={openAddTransitionModal}
                 >
                   <Plus className="mr-1.5 h-3.5 w-3.5" />
                   Add Transition
@@ -629,7 +911,13 @@ export const WorkflowStageMatrix: React.FC<WorkflowStageMatrixProps> = React.mem
                         <span className="truncate text-sm font-semibold">
                           {stageLabel(transition.to)}
                         </span>
-                        {target && <StatusPill status={target.statusCategory} />}
+                        {target && (
+                          <StatusPill
+                            status={target.statusCategory}
+                            label={statusOptionMap.get(target.statusCategory)?.label}
+                            color={statusOptionMap.get(target.statusCategory)?.color}
+                          />
+                        )}
                         <span className="ml-auto flex items-center gap-1.5 text-muted-foreground">
                           {transition.notifyByEmail && (
                             <Mail className="h-3.5 w-3.5" aria-label="Sends email" />
@@ -849,6 +1137,511 @@ export const WorkflowStageMatrix: React.FC<WorkflowStageMatrixProps> = React.mem
             </Card>
           </div>
         </div>
+
+        {/* Add Stage Modal */}
+        <Dialog open={isAddStageOpen} onOpenChange={setIsAddStageOpen} className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Add Workflow Stage</DialogTitle>
+            <DialogDescription>Configure a new step that requests move through.</DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleCreateStage} noValidate className="space-y-4">
+            <div>
+              <label htmlFor="new-stage-label" className="mb-1 block text-xs font-semibold">
+                Stage name
+              </label>
+              <Input
+                id="new-stage-label"
+                autoFocus
+                value={stageDraft.label}
+                placeholder="e.g. Finance Review"
+                aria-invalid={Boolean(stageDraft.errors.label)}
+                className={cn(
+                  stageDraft.errors.label && 'border-red-500 focus-visible:ring-red-500',
+                )}
+                onChange={(event) => {
+                  const nextLabel = event.target.value;
+                  setStageDraft((prev) => ({
+                    ...prev,
+                    label: nextLabel,
+                    errors: { ...prev.errors, label: undefined },
+                  }));
+                }}
+              />
+              {stageDraft.errors.label && (
+                <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                  {stageDraft.errors.label}
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label htmlFor="new-stage-status" className="mb-1 block text-xs font-semibold">
+                Status shown to users
+              </label>
+              <div className="flex items-center gap-2.5">
+                <Select
+                  id="new-stage-status"
+                  value={stageDraft.statusCategory}
+                  onChange={(event) =>
+                    setStageDraft((prev) => ({
+                      ...prev,
+                      statusCategory: event.target.value as SystemStatusCategory,
+                    }))
+                  }
+                  className="flex-1"
+                >
+                  {stageDraft.statusCategory && !statusOptionMap.has(stageDraft.statusCategory) && (
+                    <option value={stageDraft.statusCategory}>
+                      {statusLabel(stageDraft.statusCategory)} (not in selected list)
+                    </option>
+                  )}
+                  {statusOptions.map((opt) => (
+                    <option key={opt.code} value={opt.code}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </Select>
+                <StatusPill
+                  status={stageDraft.statusCategory}
+                  label={statusOptionMap.get(stageDraft.statusCategory)?.label}
+                  color={statusOptionMap.get(stageDraft.statusCategory)?.color}
+                />
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="new-stage-scope"
+                className="mb-1 flex items-center gap-1 text-xs font-semibold"
+              >
+                <UserCheck className="h-3.5 w-3.5 text-muted-foreground" />
+                Who handles this stage?
+              </label>
+              <div className="space-y-2">
+                <Select
+                  id="new-stage-scope"
+                  value={stageDraft.approverScope}
+                  onChange={(event) => {
+                    const nextScope = event.target.value as
+                      'any_in_role' | 'department_head' | 'specific_user';
+                    setStageDraft((prev) => ({
+                      ...prev,
+                      approverScope: nextScope,
+                      assignedUserId: nextScope === 'specific_user' ? prev.assignedUserId : '',
+                      errors: { ...prev.errors, assignedUserId: undefined },
+                    }));
+                  }}
+                  className="h-9 text-xs"
+                >
+                  <option value="any_in_role">Any user with an allowed role</option>
+                  <option value="department_head">Requester&apos;s BU / Dept Head</option>
+                  <option value="specific_user">A specific person</option>
+                </Select>
+                <p className="text-[11px] text-muted-foreground">
+                  {ROUTING_HELP[stageDraft.approverScope]}
+                </p>
+                {stageDraft.approverScope === 'specific_user' && (
+                  <div>
+                    <label
+                      htmlFor="new-stage-assignee"
+                      className="mb-1 block text-xs font-semibold"
+                    >
+                      Designated stage user
+                    </label>
+                    <Select
+                      id="new-stage-assignee"
+                      aria-label="Designated stage user"
+                      aria-invalid={Boolean(stageDraft.errors.assignedUserId)}
+                      value={stageDraft.assignedUserId}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        setStageDraft((prev) => ({
+                          ...prev,
+                          assignedUserId: value,
+                          errors: { ...prev.errors, assignedUserId: undefined },
+                        }));
+                      }}
+                      className={cn(
+                        'h-9 text-xs',
+                        stageDraft.errors.assignedUserId &&
+                          'border-red-500 focus-visible:ring-red-500',
+                      )}
+                    >
+                      <option value="">Select a person…</option>
+                      {usersList.map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {u.name} ({u.email})
+                        </option>
+                      ))}
+                    </Select>
+                    {stageDraft.errors.assignedUserId && (
+                      <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                        {stageDraft.errors.assignedUserId}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-border/70 bg-muted/30 p-3">
+              {stageDraft.isCustomizingKey ? (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label htmlFor="new-stage-key" className="text-xs font-semibold">
+                      System key
+                    </label>
+                    <button
+                      type="button"
+                      className="text-[11px] font-medium text-primary hover:underline"
+                      onClick={() =>
+                        setStageDraft((prev) => ({
+                          ...prev,
+                          isCustomizingKey: false,
+                          customKey: '',
+                          errors: { ...prev.errors, key: undefined },
+                        }))
+                      }
+                    >
+                      Auto-generate
+                    </button>
+                  </div>
+                  <Input
+                    id="new-stage-key"
+                    aria-label="Custom stage key"
+                    aria-invalid={Boolean(stageDraft.errors.key)}
+                    value={stageDraft.customKey}
+                    placeholder="e.g. finance_review"
+                    className={cn(
+                      'h-8 font-mono text-xs',
+                      stageDraft.errors.key && 'border-red-500 focus-visible:ring-red-500',
+                    )}
+                    onChange={(event) => {
+                      const nextKey = event.target.value;
+                      setStageDraft((prev) => ({
+                        ...prev,
+                        customKey: nextKey,
+                        errors: { ...prev.errors, key: undefined },
+                      }));
+                    }}
+                  />
+                  {stageDraft.errors.key && (
+                    <p className="text-xs text-red-600 dark:text-red-400">
+                      {stageDraft.errors.key}
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <span title={KEY_HELP} className="inline-flex cursor-help items-center gap-1">
+                    <Info className="h-3.5 w-3.5" aria-hidden />
+                    System key
+                  </span>
+                  <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+                    {derivedStageKey}
+                  </code>
+                  <button
+                    type="button"
+                    className="ml-auto text-[11px] font-medium text-primary hover:underline"
+                    onClick={() =>
+                      setStageDraft((prev) => ({
+                        ...prev,
+                        isCustomizingKey: true,
+                        customKey: derivedStageKey,
+                        errors: { ...prev.errors, key: undefined },
+                      }))
+                    }
+                  >
+                    Customize key
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <label
+              htmlFor="new-stage-initial"
+              className="flex cursor-pointer items-center gap-2 text-xs font-medium"
+            >
+              <input
+                id="new-stage-initial"
+                type="checkbox"
+                className="rounded border-input text-primary"
+                checked={stageDraft.makeInitial}
+                onChange={(event) =>
+                  setStageDraft((prev) => ({ ...prev, makeInitial: event.target.checked }))
+                }
+              />
+              Set as starting stage (where newly submitted requests land)
+            </label>
+
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setIsAddStageOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit">Add Stage</Button>
+            </DialogFooter>
+          </form>
+        </Dialog>
+
+        {/* Add Transition Modal */}
+        <Dialog
+          open={isAddTransitionOpen}
+          onOpenChange={setIsAddTransitionOpen}
+          className="max-w-xl"
+        >
+          <DialogHeader>
+            <DialogTitle>Add Workflow Transition</DialogTitle>
+            <DialogDescription>
+              Define who can move a request from one stage to another and under what conditions.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleCreateTransition} noValidate className="space-y-4">
+            <div>
+              <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-end gap-2">
+                <div>
+                  <label htmlFor="new-transition-from" className="mb-1 block text-xs font-semibold">
+                    From
+                  </label>
+                  <Select
+                    id="new-transition-from"
+                    aria-invalid={Boolean(transitionDraft.errors.stages)}
+                    value={transitionDraft.from}
+                    className={cn(
+                      transitionDraft.errors.stages && 'border-red-500 focus-visible:ring-red-500',
+                    )}
+                    onChange={(event) => {
+                      const nextFrom = event.target.value;
+                      setTransitionDraft((prev) => ({
+                        ...prev,
+                        from: nextFrom,
+                        errors: { ...prev.errors, stages: undefined },
+                      }));
+                    }}
+                  >
+                    {workflow.stages.map((stage) => (
+                      <option key={stage.id} value={stage.id}>
+                        {stage.label}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+                <ArrowRight className="mb-2.5 h-4 w-4 text-muted-foreground" aria-hidden />
+                <div>
+                  <div className="mb-1 flex items-center justify-between gap-2">
+                    <label htmlFor="new-transition-to" className="block text-xs font-semibold">
+                      To
+                    </label>
+                    {(() => {
+                      const targetStage = workflow.stages.find((s) => s.id === transitionDraft.to);
+                      return targetStage ? (
+                        <StatusPill
+                          status={targetStage.statusCategory}
+                          label={statusOptionMap.get(targetStage.statusCategory)?.label}
+                          color={statusOptionMap.get(targetStage.statusCategory)?.color}
+                        />
+                      ) : null;
+                    })()}
+                  </div>
+                  <Select
+                    id="new-transition-to"
+                    aria-invalid={Boolean(transitionDraft.errors.stages)}
+                    value={transitionDraft.to}
+                    className={cn(
+                      transitionDraft.errors.stages && 'border-red-500 focus-visible:ring-red-500',
+                    )}
+                    onChange={(event) => {
+                      const nextTo = event.target.value;
+                      const targetStage = workflow.stages.find((s) => s.id === nextTo);
+                      const needsReason = ['returned', 'rejected', 'cancelled'].includes(
+                        targetStage?.statusCategory ?? '',
+                      );
+                      setTransitionDraft((prev) => ({
+                        ...prev,
+                        to: nextTo,
+                        reasonRequired: needsReason ? true : prev.reasonRequired,
+                        errors: {
+                          ...prev.errors,
+                          stages: undefined,
+                          reasonRequired: undefined,
+                        },
+                      }));
+                    }}
+                  >
+                    {workflow.stages.map((stage) => (
+                      <option key={stage.id} value={stage.id}>
+                        {stage.label}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+              </div>
+              {transitionDraft.errors.stages && (
+                <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                  {transitionDraft.errors.stages}
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label htmlFor="new-transition-roles" className="mb-1 block text-xs font-semibold">
+                Who can do this?
+              </label>
+              <MultiSelect
+                id="new-transition-roles"
+                value={transitionDraft.roles}
+                onChange={(roles) =>
+                  setTransitionDraft((prev) => ({
+                    ...prev,
+                    roles,
+                    errors: { ...prev.errors, roles: undefined },
+                  }))
+                }
+                options={roleOptions}
+                placeholder="Select roles…"
+                searchPlaceholder="Search roles…"
+                invalid={Boolean(transitionDraft.errors.roles)}
+              />
+              {transitionDraft.errors.roles ? (
+                <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                  {transitionDraft.errors.roles}
+                </p>
+              ) : (
+                <p className="mt-1 text-[11px] text-muted-foreground">
+                  Pick a role group to include every role in it, or a specific role for just that
+                  role.
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label
+                htmlFor="new-transition-required-fields"
+                className="mb-1 block text-xs font-semibold"
+              >
+                Fields that must be filled first
+              </label>
+              <MultiSelect
+                id="new-transition-required-fields"
+                value={transitionDraft.requiredFields}
+                onChange={(requiredFields) =>
+                  setTransitionDraft((prev) => ({ ...prev, requiredFields }))
+                }
+                options={fieldOptions}
+                placeholder="None, can proceed anytime"
+                searchPlaceholder="Search fields…"
+                emptyText="No fields match"
+              />
+            </div>
+
+            <div className="space-y-2 rounded-md bg-muted/40 p-3">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                Options
+              </p>
+              <label className="flex cursor-pointer items-center gap-2 text-xs font-medium">
+                <input
+                  type="checkbox"
+                  className="rounded border-input text-primary"
+                  checked={transitionDraft.notifyByEmail}
+                  onChange={(event) => {
+                    const checked = event.target.checked;
+                    setTransitionDraft((prev) => ({
+                      ...prev,
+                      notifyByEmail: checked,
+                      notifyTargets:
+                        checked && prev.notifyTargets.length === 0
+                          ? ['requestor', 'target_stage_roles']
+                          : prev.notifyTargets,
+                      errors: { ...prev.errors, notifyTargets: undefined },
+                    }));
+                  }}
+                />
+                <Mail className="h-3.5 w-3.5 text-primary" />
+                Send email notification
+              </label>
+              {transitionDraft.notifyByEmail && (
+                <div className="space-y-2 pl-5">
+                  <div className="flex flex-wrap gap-x-3 gap-y-1">
+                    {NOTIFY_TARGET_OPTIONS.map((opt) => {
+                      const isChecked = transitionDraft.notifyTargets.includes(opt.value);
+                      return (
+                        <label
+                          key={opt.value}
+                          className="flex items-center gap-1.5 text-[11px] text-muted-foreground"
+                        >
+                          <input
+                            type="checkbox"
+                            className="rounded border-input text-primary"
+                            checked={isChecked}
+                            onChange={(event) => {
+                              const nextTargets = event.target.checked
+                                ? [...transitionDraft.notifyTargets, opt.value]
+                                : transitionDraft.notifyTargets.filter(
+                                    (item) => item !== opt.value,
+                                  );
+                              setTransitionDraft((prev) => ({
+                                ...prev,
+                                notifyTargets: nextTargets,
+                                errors: { ...prev.errors, notifyTargets: undefined },
+                              }));
+                            }}
+                          />
+                          {opt.label}
+                        </label>
+                      );
+                    })}
+                  </div>
+                  {transitionDraft.errors.notifyTargets && (
+                    <p className="text-xs text-red-600 dark:text-red-400">
+                      {transitionDraft.errors.notifyTargets}
+                    </p>
+                  )}
+                  <Input
+                    aria-label="New transition email subject template"
+                    value={transitionDraft.emailSubjectTemplate}
+                    onChange={(event) =>
+                      setTransitionDraft((prev) => ({
+                        ...prev,
+                        emailSubjectTemplate: event.target.value,
+                      }))
+                    }
+                    placeholder="[Fleet Hub] {{formName}} {{submissionNumber}} — {{toStage}}"
+                    className="h-7 text-[11px]"
+                  />
+                </div>
+              )}
+              <div>
+                <label className="flex cursor-pointer items-center gap-2 text-xs font-medium">
+                  <input
+                    type="checkbox"
+                    className="rounded border-input text-primary"
+                    checked={transitionDraft.reasonRequired}
+                    onChange={(event) =>
+                      setTransitionDraft((prev) => ({
+                        ...prev,
+                        reasonRequired: event.target.checked,
+                        errors: { ...prev.errors, reasonRequired: undefined },
+                      }))
+                    }
+                  />
+                  <MessageSquareText className="h-3.5 w-3.5 text-primary" />
+                  Ask for a reason / justification
+                </label>
+                {transitionDraft.errors.reasonRequired && (
+                  <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                    {transitionDraft.errors.reasonRequired}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setIsAddTransitionOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit">Add Transition</Button>
+            </DialogFooter>
+          </form>
+        </Dialog>
       </div>
     );
   },

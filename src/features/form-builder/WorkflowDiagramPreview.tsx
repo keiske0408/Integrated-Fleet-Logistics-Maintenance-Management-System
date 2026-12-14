@@ -17,15 +17,10 @@ import {
   ChevronDown,
   Sparkles,
 } from 'lucide-react';
+import { useOptionalLov } from '@/features/lov';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import type {
-  FormWorkflow,
-  FormField,
-  WorkflowStage,
-  WorkflowTransition,
-  SystemStatusCategory,
-} from './types';
+import type { FormWorkflow, FormField, WorkflowStage, WorkflowTransition } from './types';
 
 export interface WorkflowDiagramPreviewProps {
   workflow: FormWorkflow;
@@ -35,7 +30,7 @@ export interface WorkflowDiagramPreviewProps {
 
 // Category visual mapping
 const CATEGORY_STYLES: Record<
-  SystemStatusCategory,
+  string,
   {
     border: string;
     bg: string;
@@ -152,11 +147,20 @@ interface RenderEdge {
   isArching: boolean;
 }
 
+const formatStatusFallback = (status: string) =>
+  status.replaceAll('_', ' ').replace(/^\w/, (char) => char.toUpperCase());
+
 export function WorkflowDiagramPreview({
   workflow,
   fields,
   onSelectStage,
 }: WorkflowDiagramPreviewProps) {
+  const lov = useOptionalLov();
+  const statusLabelMap = useMemo(() => {
+    const code = workflow.statusListCode?.trim() || 'WORKFLOW_STATUSES';
+    const items = lov ? lov.getActiveItems(code) : [];
+    return new Map(items.map((item) => [item.code, item.label]));
+  }, [lov, workflow.statusListCode]);
   const [selectedRole, setSelectedRole] = useState<string>('all');
   const [selectedStageId, setSelectedStageId] = useState<string | null>(null);
   const [hoveredStageId, setHoveredStageId] = useState<string | null>(null);
@@ -678,7 +682,9 @@ export function WorkflowDiagramPreview({
 
                   const markerId = isHighlighted
                     ? 'url(#arrow-highlight)'
-                    : `url(#arrow-${edge.toNode.stage.statusCategory})`;
+                    : CATEGORY_STYLES[edge.toNode.stage.statusCategory]
+                      ? `url(#arrow-${edge.toNode.stage.statusCategory})`
+                      : 'url(#arrow-default)';
 
                   return (
                     <g
@@ -828,7 +834,9 @@ export function WorkflowDiagramPreview({
                         <span
                           className={`shrink-0 rounded-full px-1.5 py-0.2 text-[9px] font-semibold border ${style.badgeBg}`}
                         >
-                          {style.label}
+                          {statusLabelMap.get(node.stage.statusCategory) ??
+                            CATEGORY_STYLES[node.stage.statusCategory]?.label ??
+                            formatStatusFallback(node.stage.statusCategory)}
                         </span>
                       )}
                     </div>
@@ -864,13 +872,14 @@ export function WorkflowDiagramPreview({
               <div className="flex items-start md:items-center gap-3">
                 <div
                   className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border ${
-                    CATEGORY_STYLES[activeStage.statusCategory]?.bg
-                  } ${CATEGORY_STYLES[activeStage.statusCategory]?.text} ${
-                    CATEGORY_STYLES[activeStage.statusCategory]?.border
+                    (CATEGORY_STYLES[activeStage.statusCategory] ?? CATEGORY_STYLES.draft).bg
+                  } ${(CATEGORY_STYLES[activeStage.statusCategory] ?? CATEGORY_STYLES.draft).text} ${
+                    (CATEGORY_STYLES[activeStage.statusCategory] ?? CATEGORY_STYLES.draft).border
                   }`}
                 >
                   {React.createElement(
-                    CATEGORY_STYLES[activeStage.statusCategory]?.icon ?? FileText,
+                    (CATEGORY_STYLES[activeStage.statusCategory] ?? CATEGORY_STYLES.draft).icon ??
+                      FileText,
                     { className: 'h-4 w-4' },
                   )}
                 </div>
@@ -883,7 +892,9 @@ export function WorkflowDiagramPreview({
                       {activeStage.id}
                     </code>
                     <Badge variant="outline" className="text-[10px]">
-                      {CATEGORY_STYLES[activeStage.statusCategory]?.label}
+                      {statusLabelMap.get(activeStage.statusCategory) ??
+                        CATEGORY_STYLES[activeStage.statusCategory]?.label ??
+                        formatStatusFallback(activeStage.statusCategory)}
                     </Badge>
                   </div>
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-muted-foreground text-xs">

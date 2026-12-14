@@ -504,7 +504,12 @@ function isFormValues(value: unknown): value is FormValues {
 function projectFieldValues(fields: FormField[], values: FormValues): FormValues {
   const projected: FormValues = {};
   fields.forEach((field) => {
-    if (field.type === 'notice' || !Object.prototype.hasOwnProperty.call(values, field.key)) return;
+    if (
+      field.type === 'notice' ||
+      field.type === 'heading' ||
+      !Object.prototype.hasOwnProperty.call(values, field.key)
+    )
+      return;
 
     const value = values[field.key];
     projected[field.key] =
