@@ -3,6 +3,7 @@
 export type LovListStatus = 'active' | 'archived';
 export type LovItemStatus = 'active' | 'inactive';
 export type LovAttributeType = 'text' | 'number' | 'boolean' | 'select';
+export type LovDataSource = 'manual' | 'erp_sync';
 
 export interface LovList {
   id: string;
@@ -12,6 +13,7 @@ export interface LovList {
   isSystem: boolean;
   supportsHierarchy: boolean;
   status: LovListStatus;
+  source?: LovDataSource;
 }
 
 export interface LovAttribute {
@@ -38,6 +40,8 @@ export interface LovItem {
   effectiveTo?: string | null;
   attrs: Record<string, string | number | boolean>;
   approvalUserId?: string | null;
+  externalId?: string | null;
+  source?: LovDataSource;
 }
 
 export interface LovItemFormData {
@@ -46,6 +50,8 @@ export interface LovItemFormData {
   status: LovItemStatus;
   attrs: Record<string, string | number | boolean>;
   approvalUserId?: string | null;
+  externalId?: string | null;
+  source?: LovDataSource;
 }
 
 export interface LovListFormData {
@@ -53,4 +59,5 @@ export interface LovListFormData {
   name: string;
   description: string;
   supportsHierarchy: boolean;
+  source?: LovDataSource;
 }

@@ -1,2 +1,2 @@
-export { LovProvider, useLov } from './LovContext';
+export { LovProvider, useLov, useOptionalLov } from './LovContext';
 export type * from './types';

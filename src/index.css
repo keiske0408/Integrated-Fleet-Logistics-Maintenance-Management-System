@@ -302,6 +302,27 @@
     font: 700 8pt Arial, sans-serif;
   }
 
+  .form-print-heading {
+    grid-column: 1 / -1;
+    margin-top: 6px;
+    padding: 4px 0 2px;
+    border-bottom: 1.5px solid #555;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .form-print-heading strong {
+    font: 700 9.5pt Arial, sans-serif;
+    text-transform: uppercase;
+    color: #111;
+  }
+
+  .form-print-heading span {
+    font: 400 8pt Arial, sans-serif;
+    color: #444;
+  }
+
   .form-print-repeater {
     grid-column: 1 / -1;
     margin: 6px 0;

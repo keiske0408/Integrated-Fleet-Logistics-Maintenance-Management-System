@@ -77,7 +77,7 @@ export const MultiSelect: React.FC<MultiSelectProps> = ({
 
   React.useEffect(() => {
     if (!open) return;
-    document.getElementById(`${baseId}-opt-${activeIndex}`)?.scrollIntoView({ block: 'nearest' });
+    document.getElementById(`${baseId}-opt-${activeIndex}`)?.scrollIntoView?.({ block: 'nearest' });
   }, [activeIndex, open, baseId]);
 
   const toggle = (optionValue: string) =>
@@ -96,6 +96,7 @@ export const MultiSelect: React.FC<MultiSelectProps> = ({
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (event.key === 'Escape') {
       event.preventDefault();
+      event.stopPropagation();
       close();
     } else if (event.key === 'ArrowDown') {
       event.preventDefault();

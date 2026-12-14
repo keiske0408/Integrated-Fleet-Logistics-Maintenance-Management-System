@@ -42,7 +42,7 @@ export function Dialog({
     }
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (closeOnEscape && e.key === 'Escape') {
+      if (closeOnEscape && e.key === 'Escape' && !e.defaultPrevented) {
         handleClose();
       }
     };

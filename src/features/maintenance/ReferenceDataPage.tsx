@@ -39,6 +39,12 @@ import {
   PanelLeft,
   PanelLeftClose,
   FolderKanban,
+  Tag,
+  Wallet,
+  Ruler,
+  FileText,
+  BookOpen,
+  ClipboardList,
 } from 'lucide-react';
 import { useToast } from '@/components/ui/toast';
 import { Dialog, ConfirmDialog } from '@/components/ui/dialog';
@@ -58,6 +64,12 @@ const LIST_ICONS: Record<string, React.ComponentType<{ className?: string }>> = 
   MAINTENANCE_CATEGORIES: Wrench,
   VENDORS: Package,
   PROJECT_PINS: FolderKanban,
+  WORKFLOW_STATUSES: Tag,
+  BUDGET_TYPES: Wallet,
+  UOM: Ruler,
+  BUDGET_FORMS: FileText,
+  GL_ACCOUNTS: BookOpen,
+  LINE_ITEMS: ClipboardList,
 };
 
 const PROJECT_PINS_CATALOG: LovList = {
@@ -406,6 +418,7 @@ export function ReferenceDataPage() {
     lists,
     getAttributes,
     getItems,
+    getActiveItems,
     syncError,
     apiAvailable,
     addList,
@@ -1636,74 +1649,246 @@ export function ReferenceDataPage() {
           {/* Dynamic attribute fields */}
           {activeAttrs
             .filter((attr) => !(activeTabCode === 'DEPARTMENTS' && attr.key === 'head'))
-            .map((attr) => (
-              <div key={attr.key} className="space-y-1.5">
-                <Label htmlFor={`lov-attr-${attr.key}`}>{attr.label}</Label>
-                {attr.type === 'text' && (
-                  <Input
-                    id={`lov-attr-${attr.key}`}
-                    value={String(itemForm.attrs[attr.key] ?? '')}
-                    onChange={(e) =>
-                      setItemForm({
-                        ...itemForm,
-                        attrs: { ...itemForm.attrs, [attr.key]: e.target.value },
-                      })
-                    }
-                    required={attr.required}
-                  />
-                )}
-                {attr.type === 'number' && (
-                  <Input
-                    id={`lov-attr-${attr.key}`}
-                    type="number"
-                    value={Number(itemForm.attrs[attr.key] ?? 0)}
-                    onChange={(e) =>
-                      setItemForm({
-                        ...itemForm,
-                        attrs: { ...itemForm.attrs, [attr.key]: Number(e.target.value) },
-                      })
-                    }
-                    required={attr.required}
-                  />
-                )}
-                {attr.type === 'boolean' && (
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
+            .map((attr) => {
+              if (activeTabCode === 'LINE_ITEMS') {
+                const currentVal = String(itemForm.attrs[attr.key] ?? '');
+                if (attr.key === 'budget_type') {
+                  const options = getActiveItems('BUDGET_TYPES');
+                  const hasCurrent = !currentVal || options.some((o) => o.label === currentVal);
+                  return (
+                    <div key={attr.key} className="space-y-1.5">
+                      <Label htmlFor={`lov-attr-${attr.key}`}>{attr.label}</Label>
+                      <Select
+                        id={`lov-attr-${attr.key}`}
+                        value={currentVal}
+                        onChange={(e) =>
+                          setItemForm({
+                            ...itemForm,
+                            attrs: { ...itemForm.attrs, budget_type: e.target.value },
+                          })
+                        }
+                      >
+                        <option value="">Select type...</option>
+                        {!hasCurrent && <option value={currentVal}>{currentVal}</option>}
+                        {options.map((opt) => (
+                          <option key={opt.id} value={opt.label}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </Select>
+                    </div>
+                  );
+                }
+                if (attr.key === 'uom') {
+                  const options = getActiveItems('UOM');
+                  const hasCurrent = !currentVal || options.some((o) => o.code === currentVal);
+                  return (
+                    <div key={attr.key} className="space-y-1.5">
+                      <Label htmlFor={`lov-attr-${attr.key}`}>{attr.label}</Label>
+                      <Select
+                        id={`lov-attr-${attr.key}`}
+                        value={currentVal}
+                        onChange={(e) =>
+                          setItemForm({
+                            ...itemForm,
+                            attrs: { ...itemForm.attrs, uom: e.target.value },
+                          })
+                        }
+                      >
+                        <option value="">Select UOM...</option>
+                        {!hasCurrent && <option value={currentVal}>{currentVal}</option>}
+                        {options.map((opt) => (
+                          <option key={opt.id} value={opt.code}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </Select>
+                    </div>
+                  );
+                }
+                if (attr.key === 'forms') {
+                  const options = getActiveItems('BUDGET_FORMS');
+                  const hasCurrent = !currentVal || options.some((o) => o.code === currentVal);
+                  return (
+                    <div key={attr.key} className="space-y-1.5">
+                      <Label htmlFor={`lov-attr-${attr.key}`}>{attr.label}</Label>
+                      <Select
+                        id={`lov-attr-${attr.key}`}
+                        value={currentVal}
+                        onChange={(e) =>
+                          setItemForm({
+                            ...itemForm,
+                            attrs: { ...itemForm.attrs, forms: e.target.value },
+                          })
+                        }
+                      >
+                        <option value="">None</option>
+                        {!hasCurrent && <option value={currentVal}>{currentVal}</option>}
+                        {options.map((opt) => (
+                          <option key={opt.id} value={opt.code}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </Select>
+                    </div>
+                  );
+                }
+                if (attr.key === 'gl_category') {
+                  const options = getActiveItems('GL_ACCOUNTS');
+                  const hasCurrent = !currentVal || options.some((o) => o.label === currentVal);
+                  return (
+                    <div key={attr.key} className="space-y-1.5">
+                      <Label htmlFor={`lov-attr-${attr.key}`}>{attr.label}</Label>
+                      <Select
+                        id={`lov-attr-${attr.key}`}
+                        value={currentVal}
+                        onChange={(e) => {
+                          const nextCategory = e.target.value;
+                          if (!nextCategory) {
+                            setItemForm({
+                              ...itemForm,
+                              attrs: { ...itemForm.attrs, gl_category: '', gl_number: '' },
+                            });
+                            return;
+                          }
+                          const matched = options.find((o) => o.label === nextCategory);
+                          setItemForm({
+                            ...itemForm,
+                            attrs: {
+                              ...itemForm.attrs,
+                              gl_category: nextCategory,
+                              gl_number: matched
+                                ? matched.code
+                                : String(itemForm.attrs.gl_number ?? ''),
+                            },
+                          });
+                        }}
+                      >
+                        <option value="">Select category...</option>
+                        {!hasCurrent && <option value={currentVal}>{currentVal}</option>}
+                        {options.map((opt) => (
+                          <option key={opt.id} value={opt.label}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </Select>
+                    </div>
+                  );
+                }
+                if (attr.key === 'gl_number') {
+                  const options = getActiveItems('GL_ACCOUNTS');
+                  const hasCurrent = !currentVal || options.some((o) => o.code === currentVal);
+                  return (
+                    <div key={attr.key} className="space-y-1.5">
+                      <Label htmlFor={`lov-attr-${attr.key}`}>{attr.label}</Label>
+                      <Select
+                        id={`lov-attr-${attr.key}`}
+                        value={currentVal}
+                        onChange={(e) => {
+                          const nextNumber = e.target.value;
+                          if (!nextNumber) {
+                            setItemForm({
+                              ...itemForm,
+                              attrs: { ...itemForm.attrs, gl_number: '', gl_category: '' },
+                            });
+                            return;
+                          }
+                          const matched = options.find((o) => o.code === nextNumber);
+                          setItemForm({
+                            ...itemForm,
+                            attrs: {
+                              ...itemForm.attrs,
+                              gl_number: nextNumber,
+                              gl_category: matched
+                                ? matched.label
+                                : String(itemForm.attrs.gl_category ?? ''),
+                            },
+                          });
+                        }}
+                      >
+                        <option value="">Select GL no...</option>
+                        {!hasCurrent && <option value={currentVal}>{currentVal}</option>}
+                        {options.map((opt) => (
+                          <option key={opt.id} value={opt.code}>
+                            {opt.code} — {opt.label}
+                          </option>
+                        ))}
+                      </Select>
+                    </div>
+                  );
+                }
+              }
+
+              return (
+                <div key={attr.key} className="space-y-1.5">
+                  <Label htmlFor={`lov-attr-${attr.key}`}>{attr.label}</Label>
+                  {attr.type === 'text' && (
+                    <Input
                       id={`lov-attr-${attr.key}`}
-                      type="checkbox"
-                      checked={!!itemForm.attrs[attr.key]}
+                      value={String(itemForm.attrs[attr.key] ?? '')}
                       onChange={(e) =>
                         setItemForm({
                           ...itemForm,
-                          attrs: { ...itemForm.attrs, [attr.key]: e.target.checked },
+                          attrs: { ...itemForm.attrs, [attr.key]: e.target.value },
                         })
                       }
-                      className="rounded"
+                      required={attr.required}
                     />
-                    <span className="text-sm text-muted-foreground">Enabled</span>
-                  </label>
-                )}
-                {attr.type === 'select' && (
-                  <Select
-                    id={`lov-attr-${attr.key}`}
-                    value={String(itemForm.attrs[attr.key] ?? '')}
-                    onChange={(e) =>
-                      setItemForm({
-                        ...itemForm,
-                        attrs: { ...itemForm.attrs, [attr.key]: e.target.value },
-                      })
-                    }
-                  >
-                    <option value="">Select...</option>
-                    {attr.options.map((opt) => (
-                      <option key={opt} value={opt}>
-                        {opt}
-                      </option>
-                    ))}
-                  </Select>
-                )}
-              </div>
-            ))}
+                  )}
+                  {attr.type === 'number' && (
+                    <Input
+                      id={`lov-attr-${attr.key}`}
+                      type="number"
+                      step="any"
+                      value={Number(itemForm.attrs[attr.key] ?? 0)}
+                      onChange={(e) =>
+                        setItemForm({
+                          ...itemForm,
+                          attrs: { ...itemForm.attrs, [attr.key]: Number(e.target.value) },
+                        })
+                      }
+                      required={attr.required}
+                    />
+                  )}
+                  {attr.type === 'boolean' && (
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        id={`lov-attr-${attr.key}`}
+                        type="checkbox"
+                        checked={!!itemForm.attrs[attr.key]}
+                        onChange={(e) =>
+                          setItemForm({
+                            ...itemForm,
+                            attrs: { ...itemForm.attrs, [attr.key]: e.target.checked },
+                          })
+                        }
+                        className="rounded"
+                      />
+                      <span className="text-sm text-muted-foreground">Enabled</span>
+                    </label>
+                  )}
+                  {attr.type === 'select' && (
+                    <Select
+                      id={`lov-attr-${attr.key}`}
+                      value={String(itemForm.attrs[attr.key] ?? '')}
+                      onChange={(e) =>
+                        setItemForm({
+                          ...itemForm,
+                          attrs: { ...itemForm.attrs, [attr.key]: e.target.value },
+                        })
+                      }
+                    >
+                      <option value="">Select...</option>
+                      {attr.options.map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </Select>
+                  )}
+                </div>
+              );
+            })}
 
           <label className="flex items-center gap-2 cursor-pointer">
             <input
