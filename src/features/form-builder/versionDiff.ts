@@ -1,7 +1,7 @@
 import type { FormDefinition, FormField, FormSection, FormWorkflow } from './types';
 
 export interface FormVersionChange {
-  kind: 'section' | 'field' | 'workflow';
+  kind: 'layout' | 'section' | 'field' | 'workflow';
   action: 'added' | 'removed' | 'changed';
   path: string;
   details?: string[];
@@ -26,6 +26,7 @@ const FIELD_PROPERTIES: Array<keyof FormField> = [
   'editableWhen',
   'minRows',
   'maxRows',
+  'repeaterDisplay',
   'meta',
 ];
 
@@ -63,6 +64,16 @@ export function diffFormDefinitions(
   after: FormDefinition,
 ): FormVersionChange[] {
   const changes: FormVersionChange[] = [];
+  if (JSON.stringify(before.layout ?? null) !== JSON.stringify(after.layout ?? null)) {
+    changes.push({
+      kind: 'layout',
+      action: 'changed',
+      path: 'Form layout',
+      details: [
+        `${before.layout?.mode ?? 'single_page'} -> ${after.layout?.mode ?? 'single_page'}`,
+      ],
+    });
+  }
   const beforeSections = new Map(before.sections.map((section) => [section.id, section]));
   const afterSections = new Map(after.sections.map((section) => [section.id, section]));
 
@@ -80,6 +91,7 @@ export function diffFormDefinitions(
           'columnSpan',
           'styleVariant',
           'badgeText',
+          'step',
         ] as const
       ).filter((property) => JSON.stringify(section[property]) !== JSON.stringify(next[property]));
       if (details.length) {
