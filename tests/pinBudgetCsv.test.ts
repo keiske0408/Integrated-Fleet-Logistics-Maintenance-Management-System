@@ -70,4 +70,32 @@ describe('PIN budget CSV import/export', () => {
       ]),
     );
   });
+
+  it('rejects duplicate line items within the same Budget Type + FORMS while allowing variations', () => {
+    const duplicateCsv = [
+      'budget_id,budget_type,description,quantity,uom,no_of_days,unit_cost,forms',
+      'BUDGET01,Initial Budget,Fuel Allowance,1,lot,1,2000,TSRF',
+      'BUDGET02,Initial Budget,  fuel   allowance ,1,lot,1,2000,tsrf',
+    ].join('\n');
+
+    const dupResult = parsePinBudgetCsv(duplicateCsv);
+    expect(dupResult.rows).toEqual([]);
+    expect(dupResult.errors).toEqual([
+      {
+        row: 3,
+        message: '"fuel   allowance" is already added under Initial Budget (tsrf) as BUDGET01.',
+      },
+    ]);
+
+    const variationCsv = [
+      'budget_id,budget_type,description,quantity,uom,no_of_days,unit_cost,forms',
+      'BUDGET01,Initial Budget,Fuel Allowance,1,lot,1,2000,TSRF',
+      'VAR01,Budget Addition,Fuel Allowance,1,lot,1,1500,TSRF',
+      'BUDGET02,Initial Budget,Fuel Allowance,1,lot,1,1000,RFCA',
+    ].join('\n');
+
+    const varResult = parsePinBudgetCsv(variationCsv);
+    expect(varResult.errors).toEqual([]);
+    expect(varResult.rows).toHaveLength(3);
+  });
 });

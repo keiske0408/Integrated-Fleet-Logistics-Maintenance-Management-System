@@ -223,6 +223,10 @@ export function parsePinBudgetCsv(csv: string): PinBudgetCsvResult {
 
   const rows: PinBudgetItemFormData[] = [];
   const seenBudgetIds = new Set<string>();
+  const seenLineItemKeys = new Map<string, string>();
+
+  const normalizeKeyPart = (value: string): string =>
+    value.trim().replace(/\s+/g, ' ').toLowerCase();
 
   const cell = (cells: string[], col: CanonicalColumn): string => {
     const idx = columnMap.get(col);
@@ -239,6 +243,7 @@ export function parsePinBudgetCsv(csv: string): PinBudgetCsvResult {
     const budgetId = cell(cells, 'budgetId');
     const budgetType = cell(cells, 'budgetType');
     const description = cell(cells, 'description');
+    const forms = cell(cells, 'forms');
     if (!budgetId || !budgetType || !description) {
       errors.push({
         row: rowNumber,
@@ -253,6 +258,22 @@ export function parsePinBudgetCsv(csv: string): PinBudgetCsvResult {
       return;
     }
     seenBudgetIds.add(dedupKey);
+
+    const lineItemKey = [
+      normalizeKeyPart(description),
+      normalizeKeyPart(budgetType),
+      normalizeKeyPart(forms),
+    ].join('|');
+    const conflictBudgetId = seenLineItemKeys.get(lineItemKey);
+    if (conflictBudgetId !== undefined) {
+      const formsSuffix = forms ? ` (${forms})` : '';
+      errors.push({
+        row: rowNumber,
+        message: `"${description}" is already added under ${budgetType}${formsSuffix} as ${conflictBudgetId}.`,
+      });
+      return;
+    }
+    seenLineItemKeys.set(lineItemKey, budgetId);
 
     try {
       const quantity = parseFormattedNumber(cell(cells, 'quantity'));
@@ -279,7 +300,7 @@ export function parsePinBudgetCsv(csv: string): PinBudgetCsvResult {
         remarks: cell(cells, 'remarks'),
         glNumber: cell(cells, 'glNumber'),
         glCategory: cell(cells, 'glCategory'),
-        forms: cell(cells, 'forms'),
+        forms,
       });
     } catch (error) {
       errors.push({

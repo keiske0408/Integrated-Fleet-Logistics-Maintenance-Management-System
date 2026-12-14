@@ -11,6 +11,9 @@ export interface PinBudgetItem {
   noOfDays: number;
   unitCost: number;
   totalCost: number;
+  pendingCost?: number;
+  deductedCost?: number;
+  remainingBudget?: number;
   remarks: string;
   glNumber: string;
   glCategory: string;
@@ -38,9 +41,12 @@ export interface ProjectPin {
   id: string;
   pinNumber: string;
   projectName: string;
-  poNumber: string;
-  projectDuration: string;
+  poNumber?: string;
+  projectDuration?: string;
   totalBudget: number;
+  pendingBudget?: number;
+  deductedBudget?: number;
+  remainingBudget?: number;
   status: PinStatus;
   itemCount: number;
   tsrfItemCount: number;
@@ -52,10 +58,33 @@ export interface ProjectPin {
 export interface PinFormData {
   pinNumber: string;
   projectName: string;
-  poNumber: string;
-  projectDuration: string;
+  poNumber?: string;
+  projectDuration?: string;
   status: PinStatus;
   items: PinBudgetItemFormData[];
+}
+
+export type PinChargeState = 'pending' | 'deducted' | 'released';
+export type OverBudgetPolicy = 'warn' | 'block';
+
+export interface PinBudgetCharge {
+  id: string;
+  submissionId: string;
+  submissionNumber: string;
+  formKey: string;
+  formName: string;
+  fieldKey: string;
+  pinBudgetItemId: string;
+  budgetId: string;
+  itemDescription: string;
+  amount: number;
+  chargeState: PinChargeState;
+  overBudgetPolicy: OverBudgetPolicy;
+  submissionStatus: string;
+  stage: string;
+  createdByName: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export const BUDGET_TYPE_PRESETS = [
