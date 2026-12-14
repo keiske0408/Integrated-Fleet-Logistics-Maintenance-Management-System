@@ -11,6 +11,7 @@ export type FieldType =
   | 'checkbox'
   | 'signature'
   | 'notice'
+  | 'heading'
   | 'repeater';
 
 export interface FieldCalculation {
@@ -47,7 +48,11 @@ export interface FormField {
         valueField: 'id';
         labelField: 'description';
         filterByForm?: string;
+        filterByGlCategory?: string;
+        filterByKeyword?: string;
         dependsOnField?: string;
+        costField?: string;
+        overBudgetPolicy?: 'warn' | 'block';
       };
   content?: string;
   width?: 'full' | 'half';
@@ -58,7 +63,21 @@ export interface FormField {
   rowFields?: FormField[];
   minRows?: number;
   maxRows?: number;
+  /** Repeaters only: how line items render while filling in the form. Defaults to 'table'. */
+  repeaterDisplay?: RepeaterDisplay;
   meta?: { reportable?: boolean; pii?: boolean };
+}
+
+export type RepeaterDisplay = 'table' | 'cards';
+
+export type FormLayoutMode = 'single_page' | 'wizard' | 'tabs' | 'accordion';
+
+export interface FormLayout {
+  mode: FormLayoutMode;
+  /** Wizard only: add a final read-only Review & Submit step. Defaults to true. */
+  showReviewStep?: boolean;
+  /** Wizard only: show the progress stepper header. Defaults to true. */
+  showProgress?: boolean;
 }
 
 export interface FormSection {
@@ -68,6 +87,8 @@ export interface FormSection {
   columnSpan?: 'full' | 'half';
   styleVariant?: 'default' | 'shaded' | 'accent';
   badgeText?: string;
+  /** Step / tab / panel group name. Sections sharing a name render together. */
+  step?: string;
   rules?: Array<Pick<import('./rules').FieldRule, 'when' | 'show'>>;
   visibility?: import('./rules').VisibilityCondition;
   fields: FormField[];
@@ -79,18 +100,12 @@ export interface FormDefinition {
   version: number;
   versionName?: string;
   status: 'draft' | 'published' | 'archived';
+  /** Presentation template for the fill-in page. Undefined renders as a single page. */
+  layout?: FormLayout;
   sections: FormSection[];
 }
 
-export type SystemStatusCategory =
-  | 'draft'
-  | 'in_review'
-  | 'returned'
-  | 'approved'
-  | 'in_progress'
-  | 'completed'
-  | 'rejected'
-  | 'cancelled';
+export type SystemStatusCategory = string;
 
 export type StageFieldPermission = 'edit' | 'read' | 'hidden';
 
@@ -120,6 +135,7 @@ export interface WorkflowTransition {
 
 export interface FormWorkflow {
   initialStage: string;
+  statusListCode?: string;
   stages: WorkflowStage[];
   transitions: WorkflowTransition[];
   cutoff: {

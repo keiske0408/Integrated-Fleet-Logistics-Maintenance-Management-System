@@ -5,6 +5,7 @@ import {
   normalizeRuleOperator,
   sectionAccessKey,
 } from './rules';
+import { validateLayoutConfig } from './layout';
 import type { ConditionalNode, ConditionExpression, FieldRule, StagePermissions } from './rules';
 import type {
   FormDefinition,
@@ -83,7 +84,11 @@ export function validateFormDefinition(
       }
       const source = sources.get(condition.field);
       const operator = normalizeRuleOperator(condition.operator);
-      if (!source || excluded.has(condition.field) || ['notice', 'repeater'].includes(source.type))
+      if (
+        !source ||
+        excluded.has(condition.field) ||
+        ['notice', 'heading', 'repeater'].includes(source.type)
+      )
         errors.push(`${owner} visibility references an unavailable source field.`);
       if (!['eq', 'neq', 'in', 'not_in', 'exists', 'is_empty', 'is_not_empty'].includes(operator))
         errors.push(`${owner} visibility has an unsupported operator.`);
@@ -228,14 +233,30 @@ export function validateFormDefinition(
     ) {
       errors.push(`Field "${field.label}" references an unsupported entity.`);
     }
-    if (
-      field.dataSource?.kind === 'entity' &&
-      field.dataSource.entity === 'pin_budget_items' &&
-      field.dataSource.dependsOnField !== undefined
-    ) {
-      const dep = field.dataSource.dependsOnField;
-      if (!dep.trim() || !rootKeys.has(dep) || dep === field.key) {
-        errors.push(`Field "${field.label}" dependsOnField references an unknown field.`);
+    if (field.dataSource?.kind === 'entity' && field.dataSource.entity === 'pin_budget_items') {
+      if (field.dataSource.dependsOnField !== undefined) {
+        const dep = field.dataSource.dependsOnField;
+        if (!dep.trim() || !rootKeys.has(dep) || dep === field.key) {
+          errors.push(`Field "${field.label}" dependsOnField references an unknown field.`);
+        }
+      }
+      if (field.dataSource.costField !== undefined) {
+        const costFieldKey = field.dataSource.costField.trim();
+        const costTarget = costFieldKey ? availableSources.get(costFieldKey) : undefined;
+        if (
+          !costFieldKey ||
+          costFieldKey === field.key ||
+          !costTarget ||
+          costTarget.type !== 'number'
+        ) {
+          errors.push(`Field "${field.label}" costField must reference a numeric field.`);
+        }
+      }
+      if (
+        field.dataSource.overBudgetPolicy !== undefined &&
+        !['warn', 'block'].includes(field.dataSource.overBudgetPolicy)
+      ) {
+        errors.push(`Field "${field.label}" overBudgetPolicy must be "warn" or "block".`);
       }
     }
     field.rules?.forEach((rule) => {
@@ -262,6 +283,7 @@ export function validateFormDefinition(
   if (!definition.key.trim()) errors.push('Form key is required.');
   if (!definition.name.trim()) errors.push('Form name is required.');
   if (definition.sections.length === 0) errors.push('Add at least one section before publishing.');
+  errors.push(...validateLayoutConfig(definition));
   const keys = new Set<string>();
   definition.sections.forEach((section) => {
     const ownKeys = new Set(section.fields.map((field) => field.key));
@@ -272,7 +294,7 @@ export function validateFormDefinition(
         !rootKeys.has(rule.when.field) ||
         ownKeys.has(rule.when.field) ||
         !source ||
-        ['notice', 'repeater'].includes(source.type)
+        ['notice', 'heading', 'repeater'].includes(source.type)
       )
         errors.push(`Section "${section.title}" rule must reference a field in another section.`);
       validateRuleValue(rule, `Section "${section.title}"`);
@@ -289,15 +311,25 @@ export function validateFormWorkflow(
   workflow: FormWorkflow,
   fields: FormField[],
   sectionIds: string[] = [],
+  allowedStatuses?: ReadonlySet<string>,
+  availableLovCodes?: ReadonlySet<string>,
 ): string[] {
   const errors: string[] = [];
+  if (workflow.statusListCode !== undefined) {
+    if (!workflow.statusListCode.trim()) {
+      errors.push('Workflow status reference list code cannot be empty.');
+    } else if (availableLovCodes && !availableLovCodes.has(workflow.statusListCode)) {
+      errors.push(`Workflow status reference list "${workflow.statusListCode}" does not exist.`);
+    }
+  }
+  const validStatuses = allowedStatuses ?? new Set<string>(SYSTEM_STATUS_CATEGORIES);
   const stageIds = new Set<string>();
   workflow.stages.forEach((stage) => {
     if (!stage.id.trim()) errors.push('Workflow stage ID is required.');
     else if (stageIds.has(stage.id)) errors.push(`Workflow stage ID "${stage.id}" is duplicated.`);
     else stageIds.add(stage.id);
     if (!stage.label.trim()) errors.push(`Workflow stage "${stage.id}" needs a label.`);
-    if (!SYSTEM_STATUS_CATEGORIES.includes(stage.statusCategory))
+    if (!stage.statusCategory.trim() || !validStatuses.has(stage.statusCategory))
       errors.push(`Workflow stage "${stage.id}" has an invalid status category.`);
     if (
       stage.approverScope !== undefined &&

@@ -60,6 +60,7 @@ import {
   computeCalculatedFieldValue,
 } from '../src/features/form-builder/calculations';
 import { FormBuilderPage } from '../src/features/form-builder/FormBuilderPage';
+import { FormPrintView } from '../src/features/form-builder/FormPrintView';
 import { FormRenderer } from '../src/features/form-builder/FormRenderer';
 import {
   validateFormDefinition,
@@ -478,4 +479,197 @@ describe('dynamic form & workflow capabilities', () => {
       dataSource: { kind: 'lov', listCode: 'PICKUP_POINT' },
     });
   }, 15000);
+
+  it('allows dragging a field from one section into an empty target section', async () => {
+    const schema = {
+      key: 'drag-section-test',
+      name: 'Drag Section Test',
+      version: 1,
+      status: 'draft',
+      sections: [
+        {
+          id: 'trip-details',
+          title: 'Trip Request Details',
+          fields: [
+            {
+              id: 'driver_name',
+              key: 'driver_name',
+              type: 'text',
+              label: 'Driver Name',
+              section: 'trip-details',
+            },
+            {
+              id: 'special_instruction',
+              key: 'special_instruction',
+              type: 'textarea',
+              label: 'Special Instruction',
+              section: 'trip-details',
+            },
+          ],
+        },
+        {
+          id: 'plotting-details',
+          title: 'Plotting Details',
+          fields: [],
+        },
+      ],
+    };
+    let savedSchema = schema;
+    mocks.apiFetch.mockImplementation(async (url: string, init?: RequestInit) => ({
+      ok: true,
+      status: 200,
+      json: async () => {
+        if (init?.method === 'PUT') {
+          savedSchema = JSON.parse(String(init.body)).schema;
+          return { id: 'draft-id', version: 1 };
+        }
+        if (url === '/api/forms') return [];
+        return {
+          id: 'definition-id',
+          name: 'Drag Section Test',
+          versions: [
+            {
+              id: 'draft-id',
+              version: 1,
+              status: 'draft',
+              schema: savedSchema,
+              workflow: TSRF_WORKFLOW,
+            },
+          ],
+        };
+      },
+    }));
+
+    const { container } = render(
+      <MemoryRouter initialEntries={['/form-builder/forms/drag-section-test']}>
+        <FormBuilderPage />
+      </MemoryRouter>,
+    );
+
+    const driverLabel = await screen.findByText('Driver Name', { selector: 'span' });
+    const driverCard = driverLabel.closest('[draggable="true"]') as HTMLElement;
+    const targetSection = container.querySelector('#plotting-details') as HTMLElement;
+    expect(driverCard).toBeTruthy();
+    expect(targetSection).toBeTruthy();
+
+    const dataStore = new Map<string, string>();
+    const dataTransfer = {
+      setData: (k: string, v: string) => dataStore.set(k, v),
+      getData: (k: string) => dataStore.get(k) ?? '',
+      effectAllowed: 'move',
+    };
+
+    fireEvent.dragStart(driverCard, { dataTransfer });
+    fireEvent.dragOver(targetSection, { dataTransfer });
+    fireEvent.drop(targetSection, { dataTransfer });
+
+    await waitFor(
+      () => {
+        expect(mocks.apiFetch.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(true);
+      },
+      { timeout: 5000 },
+    );
+
+    const saves = mocks.apiFetch.mock.calls.filter(([, init]) => init?.method === 'PUT');
+    const lastSavedBody = JSON.parse(String(saves[saves.length - 1][1].body));
+    expect(lastSavedBody.schema.sections[0].fields.map((f: { id: string }) => f.id)).toEqual([
+      'special_instruction',
+    ]);
+    expect(lastSavedBody.schema.sections[1].fields).toEqual([
+      expect.objectContaining({
+        id: 'driver_name',
+        section: 'plotting-details',
+      }),
+    ]);
+  }, 15000);
+
+  it('supports display-only heading fields for visual sub-groupings without submitting values', async () => {
+    const definition: FormDefinition = {
+      key: 'plotting-headings',
+      name: 'Plotting Headings',
+      version: 1,
+      status: 'published',
+      sections: [
+        {
+          id: 'plotting',
+          title: 'Plotting Details',
+          fields: [
+            {
+              id: 'allocation',
+              key: 'allocation',
+              type: 'select',
+              label: 'Allocation',
+              section: 'plotting',
+              options: [
+                { value: 'asset', label: 'Fleet Asset' },
+                { value: 'rental', label: 'Rental' },
+              ],
+            },
+            {
+              id: 'budget_heading',
+              key: 'budget_heading',
+              type: 'heading',
+              label: 'Estimated Budget (as needed)',
+              content: 'Fill in fuel, meal, and accommodation estimates.',
+              section: 'plotting',
+              visibility: {
+                mode: 'show_when',
+                match: 'all',
+                conditions: [{ field: 'allocation', operator: 'eq', value: 'asset' }],
+              },
+            },
+            {
+              id: 'diesel',
+              key: 'diesel',
+              type: 'number',
+              label: 'Diesel/Gas',
+              section: 'plotting',
+            },
+          ],
+        },
+      ],
+    };
+
+    expect(validateFormDefinition(definition, new Set())).toEqual([]);
+
+    const invalidRef = structuredClone(definition);
+    invalidRef.sections[0].fields[2].visibility = {
+      mode: 'show_when',
+      match: 'all',
+      conditions: [{ field: 'budget_heading', operator: 'exists' }],
+    };
+    expect(validateFormDefinition(invalidRef, new Set())).toContain(
+      'Field "Diesel/Gas" visibility references an unavailable source field.',
+    );
+
+    const onSubmit = vi.fn();
+    render(<FormRenderer definition={definition} onSubmit={onSubmit} />);
+
+    expect(screen.queryByText('Estimated Budget (as needed)')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Allocation'), { target: { value: 'asset' } });
+    expect(screen.getByText('Estimated Budget (as needed)')).toBeTruthy();
+    expect(screen.getByText('Fill in fuel, meal, and accommodation estimates.')).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText('Diesel/Gas'), { target: { value: '1500' } });
+    fireEvent.click(screen.getByRole('button', { name: /Submit Request/ }));
+
+    await waitFor(() =>
+      expect(onSubmit).toHaveBeenCalledWith({
+        allocation: 'asset',
+        diesel: 1500,
+      }),
+    );
+
+    cleanup();
+    render(
+      <FormPrintView
+        definition={definition}
+        values={{ allocation: 'asset', diesel: 1500 }}
+        submissionNumber="TSRF-2026-001"
+        labelSnapshots={{}}
+      />,
+    );
+    expect(screen.getByText('Estimated Budget (as needed)')).toBeTruthy();
+    expect(screen.getByText('Fill in fuel, meal, and accommodation estimates.')).toBeTruthy();
+  });
 });

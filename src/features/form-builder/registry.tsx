@@ -376,5 +376,11 @@ export const fieldRegistry: Record<FieldType, FieldRenderer> = {
       <div className="flex-1 text-muted-foreground leading-relaxed">{field.content}</div>
     </div>
   ),
+  heading: ({ field }) => (
+    <div className="pt-2 pb-1 border-b border-border/60">
+      <h4 className="text-xs font-bold uppercase tracking-wider text-foreground">{field.label}</h4>
+      {field.content && <p className="mt-0.5 text-xs text-muted-foreground">{field.content}</p>}
+    </div>
+  ),
   repeater: () => null,
 };

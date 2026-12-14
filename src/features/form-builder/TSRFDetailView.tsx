@@ -384,7 +384,7 @@ function isFormValues(value: unknown): value is FormValues {
 }
 
 function hasMeaningfulValue(field: FormField, value: unknown): boolean {
-  if (field.type === 'notice') return false;
+  if (field.type === 'notice' || field.type === 'heading') return false;
   if (value === undefined || value === null || value === '') return false;
   if (Array.isArray(value)) {
     return value.length > 0;
@@ -961,6 +961,26 @@ export function TSRFDetailView({ id: propId }: { id?: string }) {
                     <CardContent className="p-5">
                       <div className="grid gap-3.5 sm:grid-cols-2">
                         {section.fields.map((field) => {
+                          if (field.type === 'heading') {
+                            return (
+                              <div
+                                key={field.id}
+                                className="col-span-full pt-2 pb-1 border-b border-border/60"
+                              >
+                                <h4 className="text-xs font-bold uppercase tracking-wider text-foreground">
+                                  {field.label}
+                                </h4>
+                                {field.content && (
+                                  <p className="mt-0.5 text-xs text-muted-foreground">
+                                    {field.content}
+                                  </p>
+                                )}
+                              </div>
+                            );
+                          }
+                          if (field.type === 'notice') {
+                            return null;
+                          }
                           const value = detail.data[field.key];
 
                           if (field.type === 'repeater') {

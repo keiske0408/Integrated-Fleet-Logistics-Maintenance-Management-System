@@ -577,6 +577,40 @@ describe('TSRF form definition', () => {
         'Stage "Draft" permissions reference unknown field "missing_field".',
       ]),
     );
+
+    const customStatusWorkflow = {
+      initialStage: 'draft',
+      statusListCode: 'CUSTOM_STATUSES',
+      stages: [
+        { id: 'draft', label: 'Draft', statusCategory: 'queued' },
+        { id: 'done', label: 'Done', statusCategory: 'dispatched' },
+      ],
+      transitions: [{ from: 'draft', to: 'done', roles: ['department_requester'] }],
+      cutoff: { time: '12:00', timezone: 'Asia/Manila', latePolicy: 'flag' as const },
+    };
+    expect(
+      validateFormWorkflow(
+        customStatusWorkflow,
+        fields,
+        [],
+        new Set(['queued', 'dispatched']),
+        new Set(['CUSTOM_STATUSES']),
+      ),
+    ).toEqual([]);
+    expect(
+      validateFormWorkflow(
+        customStatusWorkflow,
+        fields,
+        [],
+        new Set(['queued']),
+        new Set(['OTHER_LIST']),
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        'Workflow status reference list "CUSTOM_STATUSES" does not exist.',
+        'Workflow stage "done" has an invalid status category.',
+      ]),
+    );
   });
 
   it('allows requestors to edit and resubmit the default returned TSRF', () => {

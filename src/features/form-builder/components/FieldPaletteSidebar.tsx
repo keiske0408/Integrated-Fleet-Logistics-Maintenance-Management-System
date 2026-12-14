@@ -13,6 +13,7 @@ import {
   Database,
   Truck,
   Info,
+  Heading,
   CircleDot,
   PenTool,
 } from 'lucide-react';
@@ -34,6 +35,7 @@ export const PALETTE: Array<{ type: FieldType; label: string }> = [
   { type: 'entity_lookup', label: 'Entity / PIN Lookup' },
   { type: 'signature', label: 'Signature' },
   { type: 'notice', label: 'Notice' },
+  { type: 'heading', label: 'Sub-heading / Label' },
 ];
 
 export const PALETTE_META: Record<
@@ -57,6 +59,11 @@ export const PALETTE_META: Record<
   },
   signature: { label: 'Signature Pad', icon: PenTool, description: 'Drawn or typed sign-off' },
   notice: { label: 'Notice Banner', icon: Info, description: 'Read-only guidance' },
+  heading: {
+    label: 'Sub-heading / Label',
+    icon: Heading,
+    description: 'Visual group label & divider',
+  },
 };
 
 export interface FieldPaletteSidebarProps {

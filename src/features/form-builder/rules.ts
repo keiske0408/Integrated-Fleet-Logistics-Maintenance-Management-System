@@ -258,7 +258,7 @@ export function evaluateFormState(
         if (state.visible && Object.hasOwn(values, field.key)) submitted[field.key] = projectedRows;
         continue;
       }
-      if (!state.visible || field.type === 'notice') continue;
+      if (!state.visible || field.type === 'notice' || field.type === 'heading') continue;
       const isCalculated =
         field.type === 'number' && Boolean(field.calculation?.sourceFields?.length);
       const effectiveValue = isCalculated

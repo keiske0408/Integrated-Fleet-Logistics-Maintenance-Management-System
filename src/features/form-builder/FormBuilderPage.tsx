@@ -18,6 +18,7 @@ import {
   Sliders,
   X,
   Layers,
+  LayoutTemplate,
   Type,
   ShieldCheck,
   GitBranch,
@@ -67,6 +68,8 @@ import {
 import { FormBuilderModals } from './components/FormBuilderModals';
 import { WorkflowStageMatrix, WORKFLOW_ROLES } from './components/WorkflowStageMatrix';
 import { StageFieldAccessMatrix } from './components/StageFieldAccessMatrix';
+import { FormDesignPanel } from './components/FormDesignPanel';
+import { MAX_STEP_NAME_LENGTH, listStepNames, resolveRepeaterDisplay } from './layout';
 
 function flattenPermissionFields(
   fields: FormField[],
@@ -792,10 +795,12 @@ export function FormBuilderPage() {
     });
   };
   const [selectedId, setSelectedId] = useState(definition.sections[1]?.fields[0]?.id ?? '');
-  const [activeTab, setActiveTab] = useState<'canvas' | 'workflow' | 'permissions'>('canvas');
+  const [activeTab, setActiveTab] = useState<'canvas' | 'design' | 'workflow' | 'permissions'>(
+    'canvas',
+  );
   const [isPermissionsTabLoading, setIsPermissionsTabLoading] = useState(false);
   const handleTabChange = useCallback(
-    (nextTab: 'canvas' | 'workflow' | 'permissions') => {
+    (nextTab: 'canvas' | 'design' | 'workflow' | 'permissions') => {
       if (nextTab === activeTab) return;
       if (nextTab === 'permissions') {
         setIsPermissionsTabLoading(true);
@@ -847,6 +852,7 @@ export function FormBuilderPage() {
   const [isTransitioningView, setIsTransitioningView] = useState(false);
   const [transitionTarget, setTransitionTarget] = useState<'design' | 'preview'>('design');
   const [draggedId, setDraggedId] = useState<string | null>(null);
+  const [dragOverSectionId, setDragOverSectionId] = useState<string | null>(null);
   const [definitionId, setDefinitionId] = useState<string | null>(null);
   const [draftVersionId, setDraftVersionId] = useState<string | null>(null);
   const [publishedFieldIds, setPublishedFieldIds] = useState<Set<string>>(() => new Set());
@@ -1338,12 +1344,23 @@ export function FormBuilderPage() {
     if (pruned.modified) {
       setWorkflow(activeWorkflow);
     }
+    const availableLovCodes = new Set(lists.map((list) => list.code));
+    const statusListCode = activeWorkflow.statusListCode?.trim() || 'WORKFLOW_STATUSES';
+    const activeStatusItems = getActiveItems(statusListCode);
+    const allowedStatuses =
+      activeStatusItems.length > 0
+        ? new Set(activeStatusItems.map((item) => item.code))
+        : statusListCode === 'WORKFLOW_STATUSES'
+          ? undefined
+          : new Set<string>();
     const errors = [
-      ...validateFormDefinition(definition, new Set(lists.map((list) => list.code))),
+      ...validateFormDefinition(definition, availableLovCodes),
       ...validateFormWorkflow(
         activeWorkflow,
         fields,
         definition.sections.map((section) => section.id),
+        allowedStatuses,
+        availableLovCodes,
       ),
     ];
     if (errors.length) {
@@ -1835,8 +1852,9 @@ export function FormBuilderPage() {
       return { ...current, sections: newSections };
     });
   };
-  const moveField = (targetId: string, toSectionId?: string) => {
-    if (!draggedId || draggedId === targetId) return;
+  const moveField = (targetId: string | null, toSectionId?: string, explicitDraggedId?: string) => {
+    const sourceFieldId = explicitDraggedId ?? draggedId;
+    if (!sourceFieldId || (!toSectionId && sourceFieldId === targetId)) return;
     setDefinition((current) => {
       let sourceSectionIndex = -1;
       let sourceFieldIndex = -1;
@@ -1844,7 +1862,7 @@ export function FormBuilderPage() {
       let targetFieldIndex = -1;
 
       current.sections.forEach((s, sIdx) => {
-        const fIdx = s.fields.findIndex((f) => f.id === draggedId);
+        const fIdx = s.fields.findIndex((f) => f.id === sourceFieldId);
         if (fIdx >= 0) {
           sourceSectionIndex = sIdx;
           sourceFieldIndex = fIdx;
@@ -1853,7 +1871,7 @@ export function FormBuilderPage() {
           if (s.id === toSectionId) {
             targetSectionIndex = sIdx;
           }
-        } else {
+        } else if (targetId) {
           const tIdx = s.fields.findIndex((f) => f.id === targetId);
           if (tIdx >= 0) {
             targetSectionIndex = sIdx;
@@ -1868,8 +1886,11 @@ export function FormBuilderPage() {
       const sourceSection = { ...newSections[sourceSectionIndex] };
       sourceSection.fields = [...sourceSection.fields];
 
-      const [movedField] = sourceSection.fields.splice(sourceFieldIndex, 1);
-      movedField.section = newSections[targetSectionIndex].id;
+      const [rawMovedField] = sourceSection.fields.splice(sourceFieldIndex, 1);
+      const movedField: FormField = {
+        ...rawMovedField,
+        section: newSections[targetSectionIndex].id,
+      };
 
       if (sourceSectionIndex === targetSectionIndex) {
         if (toSectionId && targetFieldIndex === -1) {
@@ -1893,6 +1914,7 @@ export function FormBuilderPage() {
       return { ...current, sections: newSections };
     });
     setDraggedId(null);
+    setDragOverSectionId(null);
   };
   const moveFieldByOffset = (fieldId: string, offset: -1 | 1) =>
     setDefinition((current) => ({
@@ -1917,7 +1939,19 @@ export function FormBuilderPage() {
 
   const updateSection = (
     id: string,
-    updates: Partial<Pick<FormSection, 'title' | 'description' | 'rules' | 'visibility'>>,
+    updates: Partial<
+      Pick<
+        FormSection,
+        | 'title'
+        | 'description'
+        | 'rules'
+        | 'visibility'
+        | 'columnSpan'
+        | 'styleVariant'
+        | 'badgeText'
+        | 'step'
+      >
+    >,
   ) => {
     setDefinition((current) => ({
       ...current,
@@ -2611,6 +2645,18 @@ export function FormBuilderPage() {
         </button>
         <button
           type="button"
+          onClick={() => handleTabChange('design')}
+          className={`flex items-center gap-2 px-3.5 py-2 text-sm font-medium rounded-lg transition-all shrink-0 ${
+            activeTab === 'design'
+              ? 'bg-primary text-primary-foreground shadow-sm'
+              : 'text-muted-foreground hover:bg-muted/70 hover:text-foreground'
+          }`}
+        >
+          <LayoutTemplate className="h-4 w-4" />
+          <span>Form Design</span>
+        </button>
+        <button
+          type="button"
           onClick={() => handleTabChange('workflow')}
           className={`flex items-center gap-2 px-3.5 py-2 text-sm font-medium rounded-lg transition-all shrink-0 ${
             activeTab === 'workflow'
@@ -2694,6 +2740,11 @@ export function FormBuilderPage() {
             </button>
           </div>
 
+          <datalist id="section-step-names">
+            {listStepNames(definition.sections).map((name) => (
+              <option key={name} value={name} />
+            ))}
+          </datalist>
           <div className="grid grid-cols-1 lg:grid-cols-[220px_minmax(0,1fr)_300px] xl:grid-cols-[260px_minmax(0,1fr)_340px] items-start gap-5">
             {/* Left Column: Component Library & Structure Outline */}
             <FieldPaletteSidebar
@@ -2735,22 +2786,32 @@ export function FormBuilderPage() {
                   id={section.id}
                   className={cn(
                     'space-y-3 rounded-xl border p-4 transition-all shadow-sm hover:shadow',
-                    section.styleVariant === 'shaded'
-                      ? 'border-sky-500/35 bg-sky-500/[0.06]'
-                      : section.styleVariant === 'accent'
-                        ? 'border-primary/40 bg-primary/[0.04]'
-                        : 'border-border bg-card',
+                    dragOverSectionId === section.id
+                      ? 'border-primary bg-primary/[0.04] ring-2 ring-primary/40'
+                      : section.styleVariant === 'shaded'
+                        ? 'border-sky-500/35 bg-sky-500/[0.06]'
+                        : section.styleVariant === 'accent'
+                          ? 'border-primary/40 bg-primary/[0.04]'
+                          : 'border-border bg-card',
                   )}
                   onDragOver={(e) => {
                     handleDragOverScroll(e);
+                    if (dragOverSectionId !== section.id) setDragOverSectionId(section.id);
+                  }}
+                  onDragLeave={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                      setDragOverSectionId((curr) => (curr === section.id ? null : curr));
+                    }
                   }}
                   onDrop={(e) => {
                     e.preventDefault();
+                    setDragOverSectionId(null);
                     const type = e.dataTransfer.getData('field-type') as FieldType;
+                    const droppedFieldId = draggedId || e.dataTransfer.getData('field-id');
                     if (type) {
                       addField(type, section.id);
-                    } else if (draggedId) {
-                      moveField(draggedId, section.id);
+                    } else if (droppedFieldId) {
+                      moveField(null, section.id, droppedFieldId);
                     }
                   }}
                 >
@@ -2831,10 +2892,15 @@ export function FormBuilderPage() {
                             {section.badgeText}
                           </span>
                         )}
+                        {section.step?.trim() && (
+                          <span className="rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 px-1.5 py-0.5">
+                            Step: {section.step.trim()}
+                          </span>
+                        )}
                       </span>
                     </summary>
                     <div className="mt-3 space-y-3">
-                      <div className="grid gap-2 sm:grid-cols-3">
+                      <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
                         <div>
                           <label
                             htmlFor={`sec-span-${section.id}`}
@@ -2895,6 +2961,28 @@ export function FormBuilderPage() {
                             className="h-8 text-xs"
                           />
                         </div>
+                        <div>
+                          <label
+                            htmlFor={`sec-step-${section.id}`}
+                            className="mb-1 block text-[11px] font-semibold"
+                          >
+                            Step / Tab Group
+                          </label>
+                          <Input
+                            id={`sec-step-${section.id}`}
+                            list="section-step-names"
+                            maxLength={MAX_STEP_NAME_LENGTH}
+                            value={section.step ?? ''}
+                            onChange={(e) =>
+                              updateSection(section.id, {
+                                step: e.target.value === '' ? undefined : e.target.value,
+                              })
+                            }
+                            placeholder={section.title}
+                            title="Sections with the same step name appear together in the Wizard, Tabs and Accordion layouts."
+                            className="h-8 text-xs"
+                          />
+                        </div>
                       </div>
                       <VisibilityEditor
                         id={`section-${section.id}`}
@@ -2904,7 +2992,9 @@ export function FormBuilderPage() {
                             (field) =>
                               !section.fields.some((ownField) => ownField.key === field.key),
                           )
-                          .filter((field) => !['notice', 'repeater'].includes(field.type))}
+                          .filter(
+                            (field) => !['notice', 'heading', 'repeater'].includes(field.type),
+                          )}
                         onChange={(updates) => updateSection(section.id, updates)}
                         section
                       />
@@ -2923,20 +3013,32 @@ export function FormBuilderPage() {
                           draggable
                           onDragStart={(e) => {
                             e.stopPropagation();
+                            e.dataTransfer.setData('field-id', field.id);
+                            e.dataTransfer.setData('text/plain', field.id);
+                            e.dataTransfer.effectAllowed = 'move';
                             setDraggedId(field.id);
                           }}
+                          onDragEnd={() => {
+                            setDraggedId(null);
+                            setDragOverSectionId(null);
+                          }}
                           onDragOver={(event) => {
-                            event.preventDefault();
+                            handleDragOverScroll(event);
                             event.stopPropagation();
+                            if (dragOverSectionId !== section.id) {
+                              setDragOverSectionId(section.id);
+                            }
                           }}
                           onDrop={(e) => {
                             e.preventDefault();
                             e.stopPropagation();
+                            setDragOverSectionId(null);
                             const type = e.dataTransfer.getData('field-type') as FieldType;
+                            const droppedFieldId = draggedId || e.dataTransfer.getData('field-id');
                             if (type) {
                               addField(type, section.id);
-                            } else {
-                              moveField(field.id);
+                            } else if (droppedFieldId) {
+                              moveField(field.id, undefined, droppedFieldId);
                             }
                           }}
                           onClick={(e) => {
@@ -3292,43 +3394,69 @@ export function FormBuilderPage() {
                             />
                           </div>
                         )}
-                        {selectedField.type !== 'notice' && selectedField.type !== 'repeater' && (
+                        {(selectedField.type === 'heading' || selectedField.type === 'notice') && (
                           <div>
                             <label
-                              htmlFor="field-width"
+                              htmlFor="field-content"
                               className="mb-1 block text-xs font-semibold"
                             >
-                              Field Width
+                              {selectedField.type === 'heading'
+                                ? 'Subtitle / Helper Text (Optional)'
+                                : 'Notice Content'}
                             </label>
-                            <Select
-                              id="field-width"
-                              value={selectedField.width ?? 'half'}
-                              onChange={(event) =>
-                                updateField({ width: event.target.value as FormField['width'] })
+                            <Input
+                              id="field-content"
+                              value={selectedField.content ?? ''}
+                              placeholder={
+                                selectedField.type === 'heading'
+                                  ? 'Optional description shown below the heading...'
+                                  : 'Enter notice message...'
                               }
-                            >
-                              <option value="half">Half Width (2 columns)</option>
-                              <option value="full">Full Width (1 column)</option>
-                            </Select>
+                              onChange={(event) => updateField({ content: event.target.value })}
+                            />
                           </div>
                         )}
-                        <div className="pt-1">
-                          <RequirementSelect
-                            id={`${selectedField.id}-general-requirement`}
-                            node={selectedField}
-                            sources={conditionSources.filter(
-                              (field) =>
-                                field.id !== selectedId &&
-                                !['notice', 'repeater'].includes(field.type),
-                            )}
-                            onChange={updateField}
-                            hint={
-                              requirementMode(selectedField) === 'when'
-                                ? 'Edit the conditions in the Data & Logic tab.'
-                                : 'Mandatory before stage submission, while visible and editable.'
-                            }
-                          />
-                        </div>
+                        {selectedField.type !== 'notice' &&
+                          selectedField.type !== 'heading' &&
+                          selectedField.type !== 'repeater' && (
+                            <div>
+                              <label
+                                htmlFor="field-width"
+                                className="mb-1 block text-xs font-semibold"
+                              >
+                                Field Width
+                              </label>
+                              <Select
+                                id="field-width"
+                                value={selectedField.width ?? 'half'}
+                                onChange={(event) =>
+                                  updateField({ width: event.target.value as FormField['width'] })
+                                }
+                              >
+                                <option value="half">Half Width (2 columns)</option>
+                                <option value="full">Full Width (1 column)</option>
+                              </Select>
+                            </div>
+                          )}
+                        {selectedField.type !== 'notice' && selectedField.type !== 'heading' && (
+                          <div className="pt-1">
+                            <RequirementSelect
+                              id={`${selectedField.id}-general-requirement`}
+                              node={selectedField}
+                              sources={conditionSources.filter(
+                                (field) =>
+                                  field.id !== selectedId &&
+                                  !['notice', 'heading', 'repeater'].includes(field.type),
+                              )}
+                              onChange={updateField}
+                              hint={
+                                requirementMode(selectedField) === 'when'
+                                  ? 'Edit the conditions in the Data & Logic tab.'
+                                  : 'Mandatory before stage submission, while visible and editable.'
+                              }
+                            />
+                          </div>
+                        )}
 
                         <div className="pt-2 border-t border-border/70">
                           <button
@@ -3463,6 +3591,26 @@ export function FormBuilderPage() {
 
                         {selectedField.type === 'repeater' && (
                           <div className="space-y-3">
+                            <div>
+                              <label
+                                htmlFor="repeater-display"
+                                className="mb-1 block text-xs font-semibold"
+                              >
+                                Display Line Items As
+                              </label>
+                              <Select
+                                id="repeater-display"
+                                value={resolveRepeaterDisplay(selectedField)}
+                                onChange={(event) =>
+                                  updateField({
+                                    repeaterDisplay: event.target.value as 'table' | 'cards',
+                                  })
+                                }
+                              >
+                                <option value="table">Table (spreadsheet rows)</option>
+                                <option value="cards">Cards (one card per row)</option>
+                              </Select>
+                            </div>
                             <div className="grid grid-cols-2 gap-2">
                               <div>
                                 <label
@@ -4034,6 +4182,140 @@ export function FormBuilderPage() {
                                         ))}
                                     </Select>
                                   </div>
+                                  <div>
+                                    <label
+                                      htmlFor="field-pin-filter-gl-cat"
+                                      className="mb-1 block text-xs font-semibold"
+                                    >
+                                      Filter by GL Category
+                                    </label>
+                                    <Select
+                                      id="field-pin-filter-gl-cat"
+                                      value={selectedField.dataSource.filterByGlCategory ?? ''}
+                                      onChange={(event) => {
+                                        if (
+                                          selectedField.dataSource?.kind === 'entity' &&
+                                          selectedField.dataSource.entity === 'pin_budget_items'
+                                        ) {
+                                          updateField({
+                                            dataSource: {
+                                              ...selectedField.dataSource,
+                                              filterByGlCategory: event.target.value || undefined,
+                                            },
+                                          });
+                                        }
+                                      }}
+                                    >
+                                      <option value="">All GL Categories</option>
+                                      {Array.from(
+                                        new Set(
+                                          getActiveItems('GL_ACCOUNTS').map((item) => item.label),
+                                        ),
+                                      ).map((cat) => (
+                                        <option key={cat} value={cat}>
+                                          {cat}
+                                        </option>
+                                      ))}
+                                    </Select>
+                                  </div>
+                                  <div>
+                                    <label
+                                      htmlFor="field-pin-filter-keyword"
+                                      className="mb-1 block text-xs font-semibold"
+                                    >
+                                      Filter by Item Keyword
+                                    </label>
+                                    <Input
+                                      id="field-pin-filter-keyword"
+                                      value={selectedField.dataSource.filterByKeyword ?? ''}
+                                      placeholder="e.g. Vehicle (blank for all)"
+                                      onChange={(event) => {
+                                        if (
+                                          selectedField.dataSource?.kind === 'entity' &&
+                                          selectedField.dataSource.entity === 'pin_budget_items'
+                                        ) {
+                                          updateField({
+                                            dataSource: {
+                                              ...selectedField.dataSource,
+                                              filterByKeyword: event.target.value || undefined,
+                                            },
+                                          });
+                                        }
+                                      }}
+                                    />
+                                  </div>
+                                  <div>
+                                    <label
+                                      htmlFor="field-pin-cost-field"
+                                      className="mb-1 block text-xs font-semibold"
+                                    >
+                                      Budget Charge / Cost Field
+                                    </label>
+                                    <Select
+                                      id="field-pin-cost-field"
+                                      value={selectedField.dataSource.costField ?? ''}
+                                      onChange={(event) => {
+                                        if (
+                                          selectedField.dataSource?.kind === 'entity' &&
+                                          selectedField.dataSource.entity === 'pin_budget_items'
+                                        ) {
+                                          updateField({
+                                            dataSource: {
+                                              ...selectedField.dataSource,
+                                              costField: event.target.value || undefined,
+                                            },
+                                          });
+                                        }
+                                      }}
+                                    >
+                                      <option value="">Default (BOQ Item Unit Cost)</option>
+                                      {fields
+                                        .filter(
+                                          (candidate) =>
+                                            candidate.key !== selectedField.key &&
+                                            candidate.type === 'number',
+                                        )
+                                        .map((numField) => (
+                                          <option key={numField.id} value={numField.key}>
+                                            {numField.label} ({numField.key})
+                                          </option>
+                                        ))}
+                                    </Select>
+                                    <p className="mt-1 text-[10px] text-muted-foreground">
+                                      Pending on submit; deducted only when Approved or Completed.
+                                    </p>
+                                  </div>
+                                  <div>
+                                    <label
+                                      htmlFor="field-pin-overbudget-policy"
+                                      className="mb-1 block text-xs font-semibold"
+                                    >
+                                      Over-Budget Policy
+                                    </label>
+                                    <Select
+                                      id="field-pin-overbudget-policy"
+                                      value={selectedField.dataSource.overBudgetPolicy ?? 'warn'}
+                                      onChange={(event) => {
+                                        if (
+                                          selectedField.dataSource?.kind === 'entity' &&
+                                          selectedField.dataSource.entity === 'pin_budget_items'
+                                        ) {
+                                          updateField({
+                                            dataSource: {
+                                              ...selectedField.dataSource,
+                                              overBudgetPolicy:
+                                                event.target.value === 'block' ? 'block' : 'warn',
+                                            },
+                                          });
+                                        }
+                                      }}
+                                    >
+                                      <option value="warn">Warn only (allow submission)</option>
+                                      <option value="block">
+                                        Block when exceeding Remaining Budget
+                                      </option>
+                                    </Select>
+                                  </div>
                                 </>
                               )}
                           </div>
@@ -4181,6 +4463,8 @@ export function FormBuilderPage() {
                                           { key: 'poNumber', label: 'PO Number' },
                                           { key: 'projectDuration', label: 'Project Duration' },
                                           { key: 'totalBudget', label: 'Total Budget' },
+                                          { key: 'remainingBudget', label: 'Remaining Budget' },
+                                          { key: 'pendingBudget', label: 'Pending Budget' },
                                         ]
                                       : sourceFieldObj?.dataSource?.kind === 'entity' &&
                                           sourceFieldObj.dataSource.entity === 'pin_budget_items'
@@ -4194,6 +4478,8 @@ export function FormBuilderPage() {
                                             { key: 'totalCost', label: 'Total Cost' },
                                             { key: 'glNumber', label: 'GL Number' },
                                             { key: 'glCategory', label: 'GL Category' },
+                                            { key: 'remainingBudget', label: 'Remaining Budget' },
+                                            { key: 'pendingCost', label: 'Pending Cost' },
                                           ]
                                         : sourceFieldObj?.dataSource?.kind === 'lov'
                                           ? [
@@ -4254,7 +4540,7 @@ export function FormBuilderPage() {
                             sources={conditionSources.filter(
                               (field) =>
                                 field.id !== selectedId &&
-                                !['notice', 'repeater'].includes(field.type),
+                                !['notice', 'heading', 'repeater'].includes(field.type),
                             )}
                             onChange={updateField}
                           />
@@ -4324,6 +4610,32 @@ export function FormBuilderPage() {
             </div>
           </div>
         </>
+      )}
+
+      {/* Form Design Tab */}
+      {activeTab === 'design' && (
+        <FormDesignPanel
+          definition={definition}
+          onLayoutChange={(layout) => setDefinition((current) => ({ ...current, layout }))}
+          onSectionStepChange={(sectionId, step) => updateSection(sectionId, { step })}
+          onResetSteps={() =>
+            setDefinition((current) => ({
+              ...current,
+              sections: current.sections.map((section) => ({ ...section, step: undefined })),
+            }))
+          }
+          onRepeaterDisplayChange={(fieldId, repeaterDisplay) =>
+            setDefinition((current) => ({
+              ...current,
+              sections: current.sections.map((section) => ({
+                ...section,
+                fields: section.fields.map((field) =>
+                  field.id === fieldId ? { ...field, repeaterDisplay } : field,
+                ),
+              })),
+            }))
+          }
+        />
       )}
 
       {/* Workflow & Lifecycle Tab */}

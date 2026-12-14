@@ -93,7 +93,9 @@ export function formatPrintableFieldValue(
   if (option) return option.label;
   if (typeof value === 'boolean') return value ? 'Yes' : 'No';
   if (typeof value === 'string' || typeof value === 'number') return String(value);
-  return field.type === 'notice' ? (field.content ?? '') : ' ';
+  if (field.type === 'notice') return field.content ?? '';
+  if (field.type === 'heading') return field.label;
+  return ' ';
 }
 
 function PrintField({
@@ -113,6 +115,14 @@ function PrintField({
   if (!evaluation.fields[path]?.visible) return null;
   if (field.type === 'notice') {
     return <div className="form-print-notice">{field.content}</div>;
+  }
+  if (field.type === 'heading') {
+    return (
+      <div className="form-print-heading" key={path}>
+        <strong>{field.label}</strong>
+        {field.content && <span>{field.content}</span>}
+      </div>
+    );
   }
   if (field.type === 'repeater') {
     const rows = Array.isArray(value) ? value : [];
