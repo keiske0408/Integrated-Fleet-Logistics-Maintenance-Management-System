@@ -417,6 +417,8 @@ function Field({
         values,
       )
     : value;
+  // Repeater cells share a field key across rows; derive a unique DOM id from the value path.
+  const domId = path === field.key ? field.key : path.replace(/[^A-Za-z0-9_-]/g, '_');
 
   return (
     <div
@@ -428,7 +430,7 @@ function Field({
     >
       {field.type !== 'notice' && field.type !== 'heading' && (
         <label
-          htmlFor={field.key}
+          htmlFor={domId}
           className={
             hideLabel
               ? 'sr-only'
@@ -440,7 +442,7 @@ function Field({
         </label>
       )}
       {renderer({
-        field: { ...field, required: state.required },
+        field: { ...field, key: domId, required: state.required },
         value: displayedValue,
         disabled: !state.enabled || isCalculated,
         onChange,

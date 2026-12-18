@@ -137,10 +137,12 @@ export const TSRF_V1: FormDefinition = {
   name: 'Transportation Service Request Form',
   version: 1,
   status: 'published',
+  layout: { mode: 'wizard', showReviewStep: true, showProgress: true },
   sections: [
     {
       id: 'intake-notice',
       title: 'TSRF Intake',
+      step: 'Trip Details',
       fields: [
         {
           id: 'cutoff-notice',
@@ -155,6 +157,7 @@ export const TSRF_V1: FormDefinition = {
     {
       id: 'trip-details',
       title: '1. Transportation Service Request',
+      step: 'Trip Details',
       description: 'Specify the project, schedule, and vehicle allocation requirements.',
       fields: [
         {
@@ -319,6 +322,7 @@ export const TSRF_V1: FormDefinition = {
     {
       id: 'route',
       title: '2. Multi-Stop Route & Location Management',
+      step: 'Route & Stops',
       fields: [
         {
           id: 'origin',
@@ -392,6 +396,7 @@ export const TSRF_V1: FormDefinition = {
     {
       id: 'passengers',
       title: '3. Passenger Manifest',
+      step: 'Passengers & Cargo',
       description: 'Record each passenger travelling on the request.',
       fields: [
         {
@@ -439,6 +444,7 @@ export const TSRF_V1: FormDefinition = {
     {
       id: 'cargo',
       title: '4. Cargo & Equipment Control',
+      step: 'Passengers & Cargo',
       fields: [
         {
           id: 'cargo',
