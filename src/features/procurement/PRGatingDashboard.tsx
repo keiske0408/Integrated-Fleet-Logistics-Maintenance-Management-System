@@ -316,6 +316,9 @@ export function PRGatingDashboard({
               />
               <Input
                 type="number"
+                min={0}
+                step={1}
+                aria-label="Amount in whole pesos"
                 placeholder="Amount (PHP)"
                 value={newPrAmount}
                 onChange={(e) => setNewPrAmount(parseInt(e.target.value, 10) || 0)}

@@ -625,7 +625,7 @@ function InnerApp() {
       let updated: RepairWorkOrderItem;
       try {
         updated = await sendJson<RepairWorkOrderItem>(
-          `/api/procurement/orders/${encodeURIComponent(workOrderId)}/fulfillment`,
+          `/api/procurement/orders/${encodeURIComponent(workOrderId)}/status`,
           'PATCH',
           { status },
           'Fulfillment update failed',
