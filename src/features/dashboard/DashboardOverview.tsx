@@ -14,6 +14,7 @@ import {
   RotateCw,
   Info,
 } from 'lucide-react';
+import { formatPeso } from '@/lib/format';
 
 interface StatCardProps {
   title: string;
@@ -189,7 +190,7 @@ export function DashboardOverview() {
     stats.push({
       title: 'Pending PRs',
       value: pendingPrs,
-      subtitle: `₱${num(statsData?.pendingPrTotalValue).toLocaleString('en-PH')} total value`,
+      subtitle: `${formatPeso(num(statsData?.pendingPrTotalValue))} total value`,
       icon: Shield,
       iconColor: 'text-violet-400',
       iconBg: 'bg-violet-500/10',

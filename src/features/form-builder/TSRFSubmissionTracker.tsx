@@ -30,6 +30,7 @@ import { apiFetch } from '@/lib/api';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useToast } from '@/components/ui/toast';
 import type { FormDefinition, FormValues } from './types';
+import { displayResponsibility, displayStatus, getStatusBadgeStyle } from './submissionStatus';
 
 export interface SubmissionRow {
   formKey?: string;
@@ -98,55 +99,6 @@ interface TSRFSubmissionTrackerProps {
   refreshToken: number;
   onNewRequest?: () => void;
   formKey?: string;
-}
-
-function displayStatus(value: string): string {
-  if (!value) return '—';
-  return value
-    .split('_')
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(' ');
-}
-
-function getStatusBadgeStyle(status: string): string {
-  const s = (status || '').toLowerCase();
-  if (s.includes('approved') || s.includes('completed') || s.includes('fulfilled')) {
-    return 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/25';
-  }
-  if (
-    s.includes('dispatched') ||
-    s.includes('in_transit') ||
-    s.includes('in_progress') ||
-    s.includes('active')
-  ) {
-    return 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/25';
-  }
-  if (
-    s.includes('review') ||
-    s.includes('pending') ||
-    s.includes('submitted') ||
-    s.includes('endorsement')
-  ) {
-    return 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/25';
-  }
-  if (s.includes('returned')) {
-    return 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/25';
-  }
-  if (s.includes('reject') || s.includes('cancelled') || s.includes('declined')) {
-    return 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/25';
-  }
-  if (s.includes('draft')) {
-    return 'bg-slate-500/10 text-slate-600 dark:text-slate-400 border-slate-500/25';
-  }
-  return 'bg-muted text-muted-foreground border-border';
-}
-
-function displayResponsibility(submission: SubmissionRow): string {
-  if (submission.currentAssignee)
-    return `${submission.currentAssignee.name} (${displayStatus(submission.currentAssignee.role)})`;
-  if (submission.currentResponsibleRoles?.length)
-    return `${submission.currentResponsibleRoles.map(displayStatus).join(', ')} queue`;
-  return 'Unassigned';
 }
 
 export function TSRFSubmissionTracker({

@@ -21,6 +21,7 @@ import {
   RotateCcw,
   X,
 } from 'lucide-react';
+import { formatPeso } from '@/lib/format';
 
 export interface PurchaseRequisitionItem {
   id: string;
@@ -529,9 +530,7 @@ export function PRGatingDashboard({
                         </td>
                         <td className="py-3 px-4 text-foreground/80">{pr.department}</td>
                         <td className="py-3 px-4 text-foreground">{pr.purpose}</td>
-                        <td className="py-3 px-4 font-mono font-medium">
-                          ₱{pr.amount.toLocaleString()}
-                        </td>
+                        <td className="py-3 px-4 font-mono font-medium">{formatPeso(pr.amount)}</td>
                         <td className="py-3 px-4">
                           <PrStatusBadge status={pr.status} />
                         </td>
@@ -577,7 +576,7 @@ export function PRGatingDashboard({
 
                     <div className="flex items-center justify-between pt-1">
                       <div className="font-mono font-bold text-sm text-foreground">
-                        ₱{pr.amount.toLocaleString()}
+                        {formatPeso(pr.amount)}
                       </div>
                       {canApprovePr(pr) && (
                         <Button
@@ -1052,7 +1051,7 @@ export function PRGatingDashboard({
         }
         description={
           pendingDecision?.kind === 'approve_pr'
-            ? `You are approving ₱${pendingDecision.pr.amount.toLocaleString('en-PH')} for ${pendingDecision.pr.department}: ${pendingDecision.pr.purpose}. This is recorded under your name.`
+            ? `You are approving ${formatPeso(pendingDecision.pr.amount)} for ${pendingDecision.pr.department}: ${pendingDecision.pr.purpose}. This is recorded under your name.`
             : pendingDecision?.kind === 'unlock'
               ? `Repair work on ${pendingDecision.wo.vehiclePlate ?? 'this vehicle'} can start, funded by approved ${pendingDecision.pr.prNumber}.`
               : pendingDecision?.kind === 'fulfillment'

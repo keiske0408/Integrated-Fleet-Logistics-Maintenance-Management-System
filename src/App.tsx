@@ -14,6 +14,7 @@ import { apiFetch, apiFetchAllPages } from '@/lib/api';
 import { failureMessage, readApiError, sendJson } from '@/lib/apiWrite';
 import { Button } from '@/components/ui/button';
 import type { IncidentReportInput } from '@/features/fleet/IncidentReportModal';
+import { formatPeso } from '@/lib/format';
 
 // ─── Lazy-loaded Route Components (code-splitting) ────────────────────────────
 
@@ -578,7 +579,7 @@ function InnerApp() {
         module: 'Purchase Requisition',
         action: 'Approved',
         subject: updated.prNumber || prId,
-        description: `PR approved by ${userName}. Amount: ₱${updated.amount?.toLocaleString() || '—'}.`,
+        description: `PR approved by ${userName}. Amount: ${formatPeso(updated.amount)}.`,
         severity: 'success',
         user: userName,
       });
@@ -674,7 +675,7 @@ function InnerApp() {
         module: 'Purchase Requisition',
         action: 'Created',
         subject: created.prNumber,
-        description: `PR created by ${department}: ${purpose}. Amount: ₱${amount.toLocaleString()}.`,
+        description: `PR created by ${department}: ${purpose}. Amount: ${formatPeso(amount)}.`,
         severity: 'info',
         user: userName,
       });
