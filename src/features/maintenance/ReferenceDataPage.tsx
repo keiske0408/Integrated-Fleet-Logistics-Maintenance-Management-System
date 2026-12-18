@@ -137,6 +137,7 @@ function ActionButtons({
       <button
         onClick={onEdit}
         className="p-1.5 rounded-md text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors"
+        aria-label="Edit"
         title="Edit"
       >
         <Pencil className="h-3.5 w-3.5" />
@@ -146,6 +147,7 @@ function ActionButtons({
           <button
             onClick={onConfirm}
             className="p-1.5 rounded-md text-destructive hover:bg-destructive/10 transition-colors"
+            aria-label="Confirm Delete"
             title="Confirm Delete"
           >
             <Check className="h-3.5 w-3.5" />
@@ -153,6 +155,7 @@ function ActionButtons({
           <button
             onClick={onCancel}
             className="p-1.5 rounded-md text-muted-foreground hover:bg-accent transition-colors"
+            aria-label="Cancel"
             title="Cancel"
           >
             <X className="h-3.5 w-3.5" />
@@ -162,6 +165,7 @@ function ActionButtons({
         <button
           onClick={onDelete}
           className="p-1.5 rounded-md text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
+          aria-label="Delete"
           title="Delete"
         >
           <Trash2 className="h-3.5 w-3.5" />
@@ -285,6 +289,7 @@ function TweakPanel({
           Table Settings
         </div>
         <button
+          aria-label="Close"
           onClick={onClose}
           className="text-muted-foreground hover:text-foreground transition-colors p-0.5"
         >
@@ -1124,6 +1129,7 @@ export function ReferenceDataPage() {
               />
               {listSearch && (
                 <button
+                  aria-label="Clear search"
                   onClick={() => setListSearch('')}
                   className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
                 >
@@ -1294,6 +1300,11 @@ export function ReferenceDataPage() {
                       size="sm"
                       onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
                       className="hidden lg:flex p-1.5 h-8 w-8 text-muted-foreground hover:text-foreground"
+                      aria-label={
+                        sidebarCollapsed
+                          ? 'Show catalog sidebar'
+                          : 'Hide catalog sidebar for wider view'
+                      }
                       title={
                         sidebarCollapsed
                           ? 'Show catalog sidebar'
@@ -1382,6 +1393,7 @@ export function ReferenceDataPage() {
                     />
                     {search && (
                       <button
+                        aria-label="Clear search"
                         onClick={() => setSearch('')}
                         className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
                       >
@@ -1584,6 +1596,7 @@ export function ReferenceDataPage() {
             {editingId ? 'Edit' : 'Add'} {activeList?.name?.replace(/s$/, '') || 'Item'}
           </h3>
           <button
+            aria-label="Close"
             type="button"
             onClick={resetItemForm}
             className="text-muted-foreground hover:text-foreground p-1 rounded-lg hover:bg-muted transition-colors"
@@ -1924,6 +1937,7 @@ export function ReferenceDataPage() {
         <div className="flex items-center justify-between mb-5">
           <h3 className="text-lg font-bold text-foreground">Create New List</h3>
           <button
+            aria-label="Close"
             type="button"
             onClick={() => setModalMode(null)}
             className="text-muted-foreground hover:text-foreground p-1 rounded-lg hover:bg-muted transition-colors"
@@ -1993,6 +2007,7 @@ export function ReferenceDataPage() {
         <div className="flex items-center justify-between mb-5">
           <h3 className="text-lg font-bold text-foreground">Attributes — {activeList?.name}</h3>
           <button
+            aria-label="Close"
             type="button"
             onClick={() => setModalMode(null)}
             className="text-muted-foreground hover:text-foreground p-1 rounded-lg hover:bg-muted transition-colors"
@@ -2026,6 +2041,7 @@ export function ReferenceDataPage() {
                 </div>
                 <div className="flex items-center gap-1">
                   <button
+                    aria-label={`Edit attribute ${attr.label}`}
                     onClick={() => openEditAttribute(attr)}
                     className="p-1.5 rounded-md text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors"
                   >
@@ -2033,6 +2049,7 @@ export function ReferenceDataPage() {
                   </button>
                   {!activeList?.isSystem && (
                     <button
+                      aria-label={`Delete attribute ${attr.label}`}
                       onClick={() => handleDeleteAttribute(attr)}
                       className="p-1.5 rounded-md text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
                     >

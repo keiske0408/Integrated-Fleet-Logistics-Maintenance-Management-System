@@ -2844,6 +2844,7 @@ export function FormBuilderPage() {
                         className="h-7 w-7"
                         disabled={sectionIndex === 0}
                         onClick={() => moveSectionByOffset(section.id, -1)}
+                        aria-label="Move section up"
                         title="Move section up"
                       >
                         <ChevronUp className="h-3.5 w-3.5" />
@@ -2854,6 +2855,7 @@ export function FormBuilderPage() {
                         className="h-7 w-7"
                         disabled={sectionIndex === definition.sections.length - 1}
                         onClick={() => moveSectionByOffset(section.id, 1)}
+                        aria-label="Move section down"
                         title="Move section down"
                       >
                         <ChevronDown className="h-3.5 w-3.5" />
@@ -2863,6 +2865,7 @@ export function FormBuilderPage() {
                         size="icon"
                         className="h-7 w-7 text-destructive hover:text-destructive hover:bg-destructive/10"
                         onClick={() => removeSection(section.id)}
+                        aria-label="Remove section"
                         title="Remove section"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -3100,6 +3103,7 @@ export function FormBuilderPage() {
                               variant="ghost"
                               size="icon"
                               className="h-7 w-7"
+                              aria-label={`Move ${field.label} up`}
                               title={`Move ${field.label} up`}
                               disabled={fieldIndex === 0}
                               onClick={(event) => {
@@ -3114,6 +3118,7 @@ export function FormBuilderPage() {
                               variant="ghost"
                               size="icon"
                               className="h-7 w-7"
+                              aria-label={`Move ${field.label} down`}
                               title={`Move ${field.label} down`}
                               disabled={fieldIndex === section.fields.length - 1}
                               onClick={(event) => {
@@ -3128,6 +3133,7 @@ export function FormBuilderPage() {
                               variant="ghost"
                               size="icon"
                               className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                              aria-label="Duplicate field"
                               title="Duplicate field"
                               onClick={(event) => {
                                 event.stopPropagation();
@@ -3235,6 +3241,7 @@ export function FormBuilderPage() {
                         variant="ghost"
                         size="icon"
                         className="h-7 w-7"
+                        aria-label="Duplicate field"
                         title="Duplicate field"
                         onClick={() => duplicateField(selectedField.id)}
                       >
@@ -3268,6 +3275,7 @@ export function FormBuilderPage() {
                         variant="ghost"
                         size="icon"
                         className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                        aria-label="Close properties"
                         title="Close properties"
                         onClick={() => setSelectedId('')}
                       >
@@ -3703,6 +3711,7 @@ export function FormBuilderPage() {
                                         variant="ghost"
                                         size="icon"
                                         className="h-8 w-8 shrink-0 text-destructive hover:bg-destructive/10"
+                                        aria-label={`Remove ${rowField.label}`}
                                         title={`Remove ${rowField.label}`}
                                         onClick={() =>
                                           updateField({

@@ -478,18 +478,26 @@ export function TSRFDetailView({ id: propId }: { id?: string }) {
     }
   }, [canEditReturned, requestedEdit]);
 
+  // The banner quotes the comment from the event that put the request in its current state,
+  // so a returned request shows the return reason, not an older rejection or a generic line.
   const latestRejectionEvent = useMemo(() => {
-    return [...events].reverse().find((e) => {
+    const newestFirst = [...events].reverse();
+    // Workflow stage IDs are admin-defined, so prefer the event that entered the current stage.
+    const enteredCurrentStage = detail?.stage
+      ? newestFirst.find((e) => e.toStage === detail.stage)
+      : undefined;
+    if (enteredCurrentStage) return enteredCurrentStage;
+    const keywords = isReturned
+      ? ['return']
+      : detail?.status === 'cancelled'
+        ? ['cancel']
+        : ['reject', 'cancel'];
+    return newestFirst.find((e) => {
       const to = (e.toStage || '').toLowerCase();
       const act = (e.action || '').toLowerCase();
-      return (
-        to.includes('reject') ||
-        act.includes('reject') ||
-        to.includes('cancel') ||
-        act.includes('cancel')
-      );
+      return keywords.some((keyword) => to.includes(keyword) || act.includes(keyword));
     });
-  }, [events]);
+  }, [events, isReturned, detail?.status, detail?.stage]);
 
   const resubmitReturnedRequest = async (changes: FormValues) => {
     if (!detail?.resubmitStage) throw new Error('This request cannot be resubmitted.');
@@ -750,6 +758,11 @@ export function TSRFDetailView({ id: propId }: { id?: string }) {
                 {latestRejectionEvent?.comment ? (
                   <span className="italic text-amber-900/90 dark:text-amber-200/90">
                     &ldquo;{latestRejectionEvent.comment}&rdquo;
+                    {latestRejectionEvent.actorName && (
+                      <span className="not-italic font-medium ml-1">
+                        — {latestRejectionEvent.actorName}
+                      </span>
+                    )}
                   </span>
                 ) : (
                   <span className="text-amber-800/90 dark:text-amber-300/90">
@@ -792,6 +805,11 @@ export function TSRFDetailView({ id: propId }: { id?: string }) {
                 {latestRejectionEvent?.comment ? (
                   <span className="italic text-amber-900/90 dark:text-amber-200/90">
                     &ldquo;{latestRejectionEvent.comment}&rdquo;
+                    {latestRejectionEvent.actorName && (
+                      <span className="not-italic font-medium ml-1">
+                        — {latestRejectionEvent.actorName}
+                      </span>
+                    )}
                   </span>
                 ) : (
                   <span className="text-amber-800/90 dark:text-amber-300/90">

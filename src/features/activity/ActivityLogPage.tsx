@@ -140,7 +140,9 @@ function StatsBar({ logs, activeSeverity, onSelectSeverity }: StatsBarProps) {
               <p className="text-lg font-bold text-foreground leading-none">{counts[s]}</p>
               <p className="text-[10px] text-muted-foreground mt-0.5">
                 {SEVERITY_LABELS[s]}
-                {isActive && <span className="ml-1 text-primary text-[9px] font-bold">(Active)</span>}
+                {isActive && (
+                  <span className="ml-1 text-primary text-[9px] font-bold">(Active)</span>
+                )}
               </p>
             </div>
           </button>
@@ -158,8 +160,7 @@ export function ActivityLogPage() {
   const toast = useToast();
 
   // Super Admin / Administrator Permission check
-  const isSuperAdmin =
-    currentUser?.role === 'system_admin' || currentUser?.role === 'admin';
+  const isSuperAdmin = currentUser?.role === 'system_admin' || currentUser?.role === 'admin';
   const canDelete = isSuperAdmin || hasPermission('delete:audit');
 
   // Filters
@@ -248,12 +249,32 @@ export function ActivityLogPage() {
       }
       return true;
     });
-  }, [logs, search, filterModule, filterSeverity, filterAction, fromDate, fromTime, toDate, toTime]);
+  }, [
+    logs,
+    search,
+    filterModule,
+    filterSeverity,
+    filterAction,
+    fromDate,
+    fromTime,
+    toDate,
+    toTime,
+  ]);
 
   // Reset page when filters change
   useEffect(() => {
     setCurrentPage(1);
-  }, [search, filterModule, filterSeverity, filterAction, fromDate, fromTime, toDate, toTime, itemsPerPage]);
+  }, [
+    search,
+    filterModule,
+    filterSeverity,
+    filterAction,
+    fromDate,
+    fromTime,
+    toDate,
+    toTime,
+    itemsPerPage,
+  ]);
 
   // Calculate pagination window
   const totalPages = Math.max(1, Math.ceil(filtered.length / itemsPerPage));
@@ -497,7 +518,9 @@ export function ActivityLogPage() {
             size="sm"
           >
             <Download className="h-4 w-4" />
-            <span>{selectedIds.size > 0 ? `Export Selected (${selectedIds.size})` : 'Export CSV'}</span>
+            <span>
+              {selectedIds.size > 0 ? `Export Selected (${selectedIds.size})` : 'Export CSV'}
+            </span>
           </Button>
 
           <Button
@@ -676,7 +699,9 @@ export function ActivityLogPage() {
 
           {/* Quick Date Presets */}
           <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
-            <span className="text-[11px] text-muted-foreground mr-1 hidden sm:inline">Presets:</span>
+            <span className="text-[11px] text-muted-foreground mr-1 hidden sm:inline">
+              Presets:
+            </span>
             <button
               type="button"
               onClick={setTodayRange}
@@ -721,6 +746,11 @@ export function ActivityLogPage() {
               onClick={toggleSelectCurrentPage}
               className="text-primary hover:text-primary/80 transition-colors cursor-pointer"
               title={isAllCurrentPageSelected ? 'Deselect current page' : 'Select current page'}
+              role="checkbox"
+              aria-checked={
+                isAllCurrentPageSelected ? true : isSomeCurrentPageSelected ? 'mixed' : false
+              }
+              aria-label="Select all entries on this page"
             >
               {isAllCurrentPageSelected ? (
                 <CheckSquare className="h-4 w-4" />
@@ -731,7 +761,8 @@ export function ActivityLogPage() {
               )}
             </button>
             <span className="font-semibold text-foreground">
-              {selectedIds.size} of {filtered.length} log {selectedIds.size === 1 ? 'entry' : 'entries'} selected
+              {selectedIds.size} of {filtered.length} log{' '}
+              {selectedIds.size === 1 ? 'entry' : 'entries'} selected
             </span>
           </div>
 
@@ -777,7 +808,9 @@ export function ActivityLogPage() {
               type="button"
               onClick={toggleSelectCurrentPage}
               className="flex items-center gap-1.5 text-muted-foreground hover:text-foreground transition-colors font-medium cursor-pointer"
-              title={isAllCurrentPageSelected ? 'Deselect all on this page' : 'Select all on this page'}
+              title={
+                isAllCurrentPageSelected ? 'Deselect all on this page' : 'Select all on this page'
+              }
             >
               {isAllCurrentPageSelected ? (
                 <CheckSquare className="h-4 w-4 text-primary" />
@@ -791,10 +824,15 @@ export function ActivityLogPage() {
           )}
 
           <span>
-            Showing <span className="font-semibold text-foreground">{filtered.length === 0 ? 0 : startIndex + 1}</span>
+            Showing{' '}
+            <span className="font-semibold text-foreground">
+              {filtered.length === 0 ? 0 : startIndex + 1}
+            </span>
             –<span className="font-semibold text-foreground">{endIndex}</span> of{' '}
             <span className="font-semibold text-foreground">{filtered.length}</span> log entries
-            {hasFilters && <span className="text-primary font-medium"> (filtered from {logs.length})</span>}
+            {hasFilters && (
+              <span className="text-primary font-medium"> (filtered from {logs.length})</span>
+            )}
           </span>
         </div>
 
@@ -949,7 +987,9 @@ export function ActivityLogPage() {
                               <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
                                 <div>
                                   <span className="text-muted-foreground">Performed by: </span>
-                                  <span className="font-medium text-foreground">{entry.user || 'Unknown'}</span>
+                                  <span className="font-medium text-foreground">
+                                    {entry.user || 'Unknown'}
+                                  </span>
                                 </div>
                                 <div>
                                   <span className="text-muted-foreground">Severity: </span>

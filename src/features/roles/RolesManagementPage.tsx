@@ -571,6 +571,7 @@ export function RolesManagementPage() {
                             onClick={() => handleDelete(role.id, role.label)}
                             disabled={roleCatalogReadOnly}
                             className="p-1.5 rounded-lg text-destructive hover:bg-destructive/10 transition-colors"
+                            aria-label="Confirm delete"
                             title="Confirm delete"
                           >
                             <Check className="h-4 w-4" />
@@ -578,6 +579,7 @@ export function RolesManagementPage() {
                           <button
                             onClick={() => setDeleteConfirmId(null)}
                             className="p-1.5 rounded-lg text-muted-foreground hover:bg-accent transition-colors"
+                            aria-label="Cancel delete"
                             title="Cancel delete"
                           >
                             <X className="h-4 w-4" />
@@ -588,6 +590,7 @@ export function RolesManagementPage() {
                           onClick={() => setDeleteConfirmId(role.id)}
                           disabled={roleCatalogReadOnly}
                           className="p-1.5 rounded-lg text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
+                          aria-label="Delete role"
                           title="Delete role"
                         >
                           <Trash2 className="h-4 w-4" />
@@ -735,6 +738,7 @@ export function RolesManagementPage() {
                               onClick={() => handleEditPermission(key, label, group)}
                               disabled={roleCatalogReadOnly}
                               className="p-1.5 rounded-lg text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors"
+                              aria-label="Edit Permission"
                               title="Edit Permission"
                             >
                               <Pencil className="h-4 w-4" />

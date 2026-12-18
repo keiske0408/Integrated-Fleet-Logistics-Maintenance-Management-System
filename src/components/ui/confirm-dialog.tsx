@@ -67,7 +67,7 @@ export function ConfirmDialog({
       iconWrapper:
         'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20 shadow-sm shadow-amber-500/10',
       buttonVariant: 'warning' as const,
-      buttonClass: 'bg-amber-600 hover:bg-amber-700 text-white shadow-sm',
+      buttonClass: 'shadow-sm',
     },
     info: {
       defaultIcon: Info,

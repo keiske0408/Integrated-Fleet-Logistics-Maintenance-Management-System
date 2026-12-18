@@ -482,7 +482,7 @@ export function DriverQuickLogPage() {
                     }
                     className="capitalize text-[10px]"
                   >
-                    {selectedVehicle.status.replace('_', ' ')}
+                    {selectedVehicle.status.replace(/_/g, ' ')}
                   </Badge>
                 )}
               </div>
@@ -781,7 +781,7 @@ export function DriverQuickLogPage() {
                     <div className="flex items-center justify-between">
                       <span className="font-bold text-xs text-primary">{trip.requestNumber}</span>
                       <Badge variant="secondary" className="text-[10px] capitalize">
-                        {trip.status.replace('_', ' ')}
+                        {trip.status.replace(/_/g, ' ')}
                       </Badge>
                     </div>
 
@@ -840,6 +840,7 @@ export function DriverQuickLogPage() {
                 <p className="text-xs text-muted-foreground">{tripToComplete.requestNumber}</p>
               </div>
               <Button
+                aria-label="Close"
                 type="button"
                 variant="ghost"
                 size="icon"
@@ -909,6 +910,7 @@ export function DriverQuickLogPage() {
                 </Badge>
               </div>
               <Button
+                aria-label="Close"
                 type="button"
                 variant="ghost"
                 size="icon"
@@ -956,6 +958,7 @@ export function DriverQuickLogPage() {
                       size="icon"
                       className="h-7 w-7 text-muted-foreground hover:text-destructive"
                       onClick={() => removeItem(item.id)}
+                      aria-label="Remove from queue"
                       title="Remove from queue"
                     >
                       <Trash2 className="h-3.5 w-3.5" />

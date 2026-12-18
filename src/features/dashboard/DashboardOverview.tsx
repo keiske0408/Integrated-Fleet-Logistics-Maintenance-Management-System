@@ -78,17 +78,18 @@ interface ActivityItem {
   createdAt: string;
 }
 
+// Each section is null when the signed-in role may not read the data behind it.
 interface DashboardStatsData {
-  activeVehicles: number;
-  totalVehicles: number;
-  pmsDueVehicles: number;
-  pmsApproaching: number;
-  pmsAlerts: number;
-  pendingPrs: number;
-  pendingPrTotalValue: number;
-  openTsrfCount: number;
-  dispatchedCount: number;
-  recentActivity: ActivityItem[];
+  activeVehicles: number | null;
+  totalVehicles: number | null;
+  pmsDueVehicles: number | null;
+  pmsApproaching: number | null;
+  pmsAlerts: number | null;
+  pendingPrs: number | null;
+  pendingPrTotalValue: number | null;
+  openTsrfCount: number | null;
+  dispatchedCount: number | null;
+  recentActivity: ActivityItem[] | null;
 }
 
 function formatRelativeTime(dateString: string): string {
@@ -120,17 +121,26 @@ export function DashboardOverview() {
   const [statsData, setStatsData] = useState<DashboardStatsData | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const loadStats = useCallback(async (isManualRefresh = false) => {
     if (isManualRefresh) setIsRefreshing(true);
     try {
       const res = await apiFetch('/api/dashboard/stats');
-      if (res.ok) {
-        const data: DashboardStatsData = await res.json();
-        setStatsData(data);
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.message || body.error || `Request failed (${res.status}).`);
       }
-    } catch {
-      // Retain fallback data if network failure
+      const data: DashboardStatsData = await res.json();
+      setStatsData(data);
+      setLoadError(null);
+    } catch (cause) {
+      // Keep the last real figures if a refresh fails, but never show invented ones.
+      setLoadError(
+        cause instanceof Error && cause.message
+          ? cause.message
+          : 'The dashboard could not reach the server.',
+      );
     } finally {
       setIsLoading(false);
       setIsRefreshing(false);
@@ -141,120 +151,68 @@ export function DashboardOverview() {
     void loadStats();
   }, [loadStats]);
 
-  // Derived or fallback stats
-  const activeVehicles = statsData?.activeVehicles ?? 8;
-  const totalVehicles = statsData?.totalVehicles ?? 8;
-  const pmsDueVehicles = statsData?.pmsDueVehicles ?? 1;
-  const pmsApproaching = statsData?.pmsApproaching ?? 1;
-  const pmsAlerts = statsData?.pmsAlerts ?? (pmsDueVehicles > 0 ? pmsDueVehicles : 0);
-  const pendingPrs = statsData?.pendingPrs ?? 3;
-  const pendingPrTotalValue = statsData?.pendingPrTotalValue ?? 24700;
-  const openTsrfCount = statsData?.openTsrfCount ?? 5;
-  const dispatchedCount = statsData?.dispatchedCount ?? 2;
+  const num = (value: number | null | undefined) => value ?? 0;
 
-  const stats: StatCardProps[] = [
-    {
-      title: 'Active Vehicles',
-      value: activeVehicles,
-      subtitle: `${pmsApproaching} with PMS due soon`,
-      icon: Truck,
-      iconColor: 'text-blue-400',
-      iconBg: 'bg-blue-500/10',
-      trend: `${totalVehicles} in fleet`,
-      trendColor: 'bg-blue-500/10 text-blue-400',
-      isLoading,
-    },
-    {
-      title: 'PMS Alerts',
-      value: pmsAlerts,
-      subtitle: `${pmsDueVehicles} overdue, ${pmsApproaching} approaching`,
-      icon: Wrench,
-      iconColor: 'text-amber-400',
-      iconBg: 'bg-amber-500/10',
-      trend: pmsAlerts > 0 ? '⚠ Action needed' : '✓ Optimal',
-      trendColor:
-        pmsAlerts > 0 ? 'bg-amber-500/10 text-amber-400' : 'bg-emerald-500/10 text-emerald-400',
-      isLoading,
-    },
-    {
+  const stats: StatCardProps[] = [];
+  if (statsData?.totalVehicles != null || isLoading) {
+    const pmsApproaching = num(statsData?.pmsApproaching);
+    const pmsDueVehicles = num(statsData?.pmsDueVehicles);
+    const pmsAlerts = num(statsData?.pmsAlerts);
+    stats.push(
+      {
+        title: 'Active Vehicles',
+        value: num(statsData?.activeVehicles),
+        subtitle: `${pmsApproaching} with PMS due soon`,
+        icon: Truck,
+        iconColor: 'text-blue-400',
+        iconBg: 'bg-blue-500/10',
+        trend: `${num(statsData?.totalVehicles)} in fleet`,
+        trendColor: 'bg-blue-500/10 text-blue-400',
+        isLoading,
+      },
+      {
+        title: 'PMS Alerts',
+        value: pmsAlerts,
+        subtitle: `${pmsDueVehicles} overdue, ${pmsApproaching} approaching`,
+        icon: Wrench,
+        iconColor: 'text-amber-400',
+        iconBg: 'bg-amber-500/10',
+        trend: pmsAlerts > 0 ? 'Action needed' : 'All on schedule',
+        trendColor:
+          pmsAlerts > 0 ? 'bg-amber-500/10 text-amber-400' : 'bg-emerald-500/10 text-emerald-400',
+        isLoading,
+      },
+    );
+  }
+  if (statsData?.pendingPrs != null || isLoading) {
+    const pendingPrs = num(statsData?.pendingPrs);
+    stats.push({
       title: 'Pending PRs',
       value: pendingPrs,
-      subtitle: `₱ ${pendingPrTotalValue.toLocaleString()} total value`,
+      subtitle: `₱${num(statsData?.pendingPrTotalValue).toLocaleString('en-PH')} total value`,
       icon: Shield,
       iconColor: 'text-violet-400',
       iconBg: 'bg-violet-500/10',
       trend: `${pendingPrs} awaiting approval`,
       trendColor: 'bg-violet-500/10 text-violet-400',
       isLoading,
-    },
-    {
+    });
+  }
+  if (statsData?.openTsrfCount != null || isLoading) {
+    stats.push({
       title: 'Open TSRFs',
-      value: openTsrfCount,
-      subtitle: `${dispatchedCount} dispatched`,
+      value: num(statsData?.openTsrfCount),
+      subtitle: `${num(statsData?.dispatchedCount)} dispatched`,
       icon: Calendar,
       iconColor: 'text-emerald-400',
       iconBg: 'bg-emerald-500/10',
       trend: 'Active requests',
       trendColor: 'bg-emerald-500/10 text-emerald-400',
       isLoading,
-    },
-  ];
+    });
+  }
 
-  const recentActivity =
-    statsData?.recentActivity && statsData.recentActivity.length > 0
-      ? statsData.recentActivity
-      : [
-          {
-            id: '1',
-            userName: 'System',
-            userRole: 'fleet_team',
-            action: 'Warning',
-            module: 'Fleet',
-            description: 'Vehicle XYZ-9876 is overdue for 5,000 KM PMS service',
-            severity: 'warning' as const,
-            createdAt: new Date(Date.now() - 7200000).toISOString(),
-          },
-          {
-            id: '2',
-            userName: 'Finance Manager',
-            userRole: 'finance',
-            action: 'Approved',
-            module: 'Procurement',
-            description: 'PR-2026-1011 approved by Finance Manager (₱6,200)',
-            severity: 'success' as const,
-            createdAt: new Date(Date.now() - 14400000).toISOString(),
-          },
-          {
-            id: '3',
-            userName: 'Logistics Team',
-            userRole: 'fleet_team',
-            action: 'Dispatched',
-            module: 'Logistics',
-            description: 'TSRF-0042 dispatched — IT Department → Main Office',
-            severity: 'info' as const,
-            createdAt: new Date(Date.now() - 18000000).toISOString(),
-          },
-          {
-            id: '4',
-            userName: 'Maintenance Team',
-            userRole: 'fleet_team',
-            action: 'Created',
-            module: 'Maintenance',
-            description: 'Work Order WO-2026-0041 created for brake overhaul',
-            severity: 'info' as const,
-            createdAt: new Date(Date.now() - 86400000).toISOString(),
-          },
-          {
-            id: '5',
-            userName: 'Driver Juan',
-            userRole: 'driver',
-            action: 'Logged',
-            module: 'Fleet',
-            description: 'NCR-5566 odometer logged at 9,800 KM (PMS in 200 KM)',
-            severity: 'info' as const,
-            createdAt: new Date(Date.now() - 90000000).toISOString(),
-          },
-        ];
+  const recentActivity = statsData?.recentActivity ?? null;
 
   const getActivityVisual = (severity: string, module: string) => {
     if (severity === 'critical' || severity === 'warning') {
@@ -285,7 +243,7 @@ export function DashboardOverview() {
               Welcome back, {currentUser?.name?.split(' ')[0] || 'User'}! 👋
             </h1>
             <p className="text-muted-foreground text-sm mt-1">
-              Here&apos;s live operational telemetry and fleet health metrics.
+              Current fleet health, spend approvals and transport requests.
             </p>
           </div>
           <div className="flex items-center gap-3 shrink-0">
@@ -299,7 +257,8 @@ export function DashboardOverview() {
             <button
               onClick={() => void loadStats(true)}
               disabled={isRefreshing}
-              title="Refresh Live Statistics"
+              title="Refresh dashboard figures"
+              aria-label="Refresh dashboard figures"
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-foreground bg-card hover:bg-muted border border-border rounded-lg transition-colors disabled:opacity-50"
             >
               <RotateCw
@@ -311,46 +270,80 @@ export function DashboardOverview() {
         </div>
       </div>
 
-      {/* Stats Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {stats.map((stat) => (
-          <StatCard key={stat.title} {...stat} />
-        ))}
-      </div>
+      {loadError && (
+        <div
+          role="alert"
+          className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm"
+        >
+          <div className="flex items-start gap-2 text-destructive">
+            <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
+            <span>
+              {statsData
+                ? `Couldn't refresh the dashboard: ${loadError} Showing the last figures loaded.`
+                : `Couldn't load the dashboard: ${loadError}`}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadStats(true)}
+            disabled={isRefreshing}
+            className="inline-flex items-center justify-center gap-1.5 self-start sm:self-auto px-3 py-1.5 text-xs font-medium text-foreground bg-card hover:bg-muted border border-border rounded-lg transition-colors disabled:opacity-50"
+          >
+            <RotateCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+            Retry
+          </button>
+        </div>
+      )}
 
-      {/* Recent Activity */}
-      <div className="bg-card border border-border rounded-xl p-5">
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-base font-semibold text-foreground">Recent Operational Activity</h2>
-          <span className="text-xs text-muted-foreground">Live Postgres Audit Feed</span>
+      {/* Stats Cards */}
+      {stats.length > 0 && (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          {stats.map((stat) => (
+            <StatCard key={stat.title} {...stat} />
+          ))}
         </div>
-        <div className="space-y-3">
-          {recentActivity.map((item) => {
-            const visual = getActivityVisual(item.severity, item.module);
-            const VisualIcon = visual.icon;
-            return (
-              <div
-                key={item.id}
-                className="flex items-start gap-3 py-2 border-b border-border last:border-0"
-              >
-                <div className={`p-1.5 rounded-lg ${visual.bg} shrink-0 mt-0.5`}>
-                  <VisualIcon className={`h-3.5 w-3.5 ${visual.color}`} />
+      )}
+
+      {/* Recent Activity (only for roles that may read the audit log) */}
+      {recentActivity && (
+        <div className="bg-card border border-border rounded-xl p-5">
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-base font-semibold text-foreground">Recent Operational Activity</h2>
+            <span className="text-xs text-muted-foreground">Latest 10 audit entries</span>
+          </div>
+          <div className="space-y-3">
+            {recentActivity.length === 0 && (
+              <p className="py-6 text-center text-sm text-muted-foreground">
+                No activity has been recorded yet.
+              </p>
+            )}
+            {recentActivity.map((item) => {
+              const visual = getActivityVisual(item.severity, item.module);
+              const VisualIcon = visual.icon;
+              return (
+                <div
+                  key={item.id}
+                  className="flex items-start gap-3 py-2 border-b border-border last:border-0"
+                >
+                  <div className={`p-1.5 rounded-lg ${visual.bg} shrink-0 mt-0.5`}>
+                    <VisualIcon className={`h-3.5 w-3.5 ${visual.color}`} />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm text-foreground truncate">{item.description}</p>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      By <span className="font-medium text-foreground/80">{item.userName}</span> (
+                      {item.userRole}) • {item.module}
+                    </p>
+                  </div>
+                  <span className="text-xs text-muted-foreground shrink-0">
+                    {formatRelativeTime(item.createdAt)}
+                  </span>
                 </div>
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm text-foreground truncate">{item.description}</p>
-                  <p className="text-xs text-muted-foreground mt-0.5">
-                    By <span className="font-medium text-foreground/80">{item.userName}</span> (
-                    {item.userRole}) • {item.module}
-                  </p>
-                </div>
-                <span className="text-xs text-muted-foreground shrink-0">
-                  {formatRelativeTime(item.createdAt)}
-                </span>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Quick access modules */}
       <div className="bg-card border border-border rounded-xl p-5">

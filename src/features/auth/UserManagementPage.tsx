@@ -481,6 +481,7 @@ export function UserManagementPage() {
                         </button>
                       )}
                       <button
+                        aria-label={user.isActive ? 'Deactivate' : 'Activate'}
                         title={user.isActive ? 'Deactivate' : 'Activate'}
                         onClick={() => toggleActive(user)}
                         disabled={user.id === currentUser?.id}
@@ -493,6 +494,7 @@ export function UserManagementPage() {
                         )}
                       </button>
                       <button
+                        aria-label="Edit"
                         title="Edit"
                         onClick={() => openEditForm(user)}
                         className="p-1.5 rounded-lg text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors"
@@ -502,6 +504,7 @@ export function UserManagementPage() {
                       {deleteConfirmId === user.id ? (
                         <>
                           <button
+                            aria-label="Confirm Delete"
                             title="Confirm Delete"
                             onClick={() => handleDelete(user.id)}
                             className="p-1.5 rounded-lg text-destructive hover:bg-destructive/10 transition-colors"
@@ -509,6 +512,7 @@ export function UserManagementPage() {
                             <Check className="h-4 w-4" />
                           </button>
                           <button
+                            aria-label="Cancel"
                             title="Cancel"
                             onClick={() => setDeleteConfirmId(null)}
                             className="p-1.5 rounded-lg text-muted-foreground hover:bg-accent transition-colors"
@@ -518,6 +522,7 @@ export function UserManagementPage() {
                         </>
                       ) : (
                         <button
+                          aria-label="Delete"
                           title="Delete"
                           onClick={() => setDeleteConfirmId(user.id)}
                           disabled={user.id === currentUser?.id}
@@ -666,6 +671,7 @@ export function UserManagementPage() {
             {editingId ? 'Edit User' : 'Add New User'}
           </h3>
           <button
+            aria-label="Close"
             type="button"
             onClick={() => setShowForm(false)}
             className="text-muted-foreground hover:text-foreground p-1 rounded-lg hover:bg-muted transition-colors"

@@ -4,6 +4,8 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Pagination } from '@/components/ui/pagination';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { useAuth } from '@/features/auth/AuthContext';
 import {
   Lock,
   Unlock,
@@ -60,6 +62,43 @@ interface PRGatingDashboardProps {
   onCreatePr: (department: string, purpose: string, amount: number) => void;
 }
 
+type FulfillmentStep = 'in_maintenance' | 'work_completed' | 'vehicle_operational';
+
+// Spend approval and work-order steps can't be undone from this screen, so each asks first.
+type PendingDecision =
+  | { kind: 'approve_pr'; pr: PurchaseRequisitionItem }
+  | { kind: 'unlock'; wo: RepairWorkOrderItem; pr: PurchaseRequisitionItem }
+  | { kind: 'fulfillment'; wo: RepairWorkOrderItem; step: FulfillmentStep };
+
+const FULFILLMENT_CONFIRM: Record<
+  FulfillmentStep,
+  { title: string; confirmText: string; describe: (plate: string) => string }
+> = {
+  in_maintenance: {
+    title: 'Send vehicle to the shop?',
+    confirmText: 'Send to shop',
+    describe: (plate) => `${plate} will be marked as in maintenance.`,
+  },
+  work_completed: {
+    title: 'Mark repair work completed?',
+    confirmText: 'Mark completed',
+    describe: (plate) => `The repair on ${plate} will be recorded as finished.`,
+  },
+  vehicle_operational: {
+    title: 'Release vehicle to the fleet?',
+    confirmText: 'Release to fleet',
+    describe: (plate) =>
+      `${plate} will return to active service and its PMS baseline will reset to the current odometer.`,
+  },
+};
+
+function PrStatusBadge({ status }: { status: PurchaseRequisitionItem['status'] }) {
+  if (status === 'approved') return <Badge variant="success">Approved</Badge>;
+  if (status === 'rejected') return <Badge variant="destructive">Rejected</Badge>;
+  if (status === 'draft') return <Badge variant="secondary">Draft</Badge>;
+  return <Badge variant="warning">Pending Finance</Badge>;
+}
+
 export function PRGatingDashboard({
   prs,
   workOrders,
@@ -68,6 +107,20 @@ export function PRGatingDashboard({
   onUpdateFulfillment,
   onCreatePr,
 }: PRGatingDashboardProps) {
+  const { hasPermission } = useAuth();
+  // Only pending PRs can be approved (the API rejects anything else), and only by approvers.
+  const canApprovePr = (pr: PurchaseRequisitionItem) =>
+    pr.status === 'pending' && hasPermission('approve:pr');
+  const [pendingDecision, setPendingDecision] = useState<PendingDecision | null>(null);
+
+  const confirmPendingDecision = () => {
+    if (!pendingDecision) return;
+    if (pendingDecision.kind === 'approve_pr') onApprovePr(pendingDecision.pr.id);
+    else if (pendingDecision.kind === 'unlock')
+      onUnlockWorkOrder(pendingDecision.wo.id, pendingDecision.pr.id);
+    else onUpdateFulfillment(pendingDecision.wo.id, pendingDecision.step);
+    setPendingDecision(null);
+  };
   const [newPrDept, setNewPrDept] = useState('Logistics');
   const [newPrPurpose, setNewPrPurpose] = useState('');
   const [newPrAmount, setNewPrAmount] = useState(15000);
@@ -300,6 +353,7 @@ export function PRGatingDashboard({
               />
               {prSearchQuery && (
                 <button
+                  aria-label="Clear search"
                   type="button"
                   onClick={() => setPrSearchQuery('')}
                   className="absolute right-2.5 top-2.5 text-muted-foreground hover:text-foreground"
@@ -466,17 +520,15 @@ export function PRGatingDashboard({
                           ₱{pr.amount.toLocaleString()}
                         </td>
                         <td className="py-3 px-4">
-                          {pr.status === 'approved' ? (
-                            <Badge variant="success">Approved</Badge>
-                          ) : pr.status === 'rejected' ? (
-                            <Badge variant="destructive">Rejected</Badge>
-                          ) : (
-                            <Badge variant="warning">Pending Finance</Badge>
-                          )}
+                          <PrStatusBadge status={pr.status} />
                         </td>
                         <td className="py-3 px-4 text-right">
-                          {pr.status !== 'approved' && (
-                            <Button size="sm" variant="success" onClick={() => onApprovePr(pr.id)}>
+                          {canApprovePr(pr) && (
+                            <Button
+                              size="sm"
+                              variant="success"
+                              onClick={() => setPendingDecision({ kind: 'approve_pr', pr })}
+                            >
                               <CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Approve Spend
                             </Button>
                           )}
@@ -502,13 +554,7 @@ export function PRGatingDashboard({
                         <div className="text-xs text-muted-foreground">{pr.department}</div>
                       </div>
                       <div>
-                        {pr.status === 'approved' ? (
-                          <Badge variant="success">Approved</Badge>
-                        ) : pr.status === 'rejected' ? (
-                          <Badge variant="destructive">Rejected</Badge>
-                        ) : (
-                          <Badge variant="warning">Pending Finance</Badge>
-                        )}
+                        <PrStatusBadge status={pr.status} />
                       </div>
                     </div>
 
@@ -520,8 +566,12 @@ export function PRGatingDashboard({
                       <div className="font-mono font-bold text-sm text-foreground">
                         ₱{pr.amount.toLocaleString()}
                       </div>
-                      {pr.status !== 'approved' && (
-                        <Button size="sm" variant="success" onClick={() => onApprovePr(pr.id)}>
+                      {canApprovePr(pr) && (
+                        <Button
+                          size="sm"
+                          variant="success"
+                          onClick={() => setPendingDecision({ kind: 'approve_pr', pr })}
+                        >
                           <CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Approve
                         </Button>
                       )}
@@ -593,6 +643,7 @@ export function PRGatingDashboard({
               />
               {woSearchQuery && (
                 <button
+                  aria-label="Clear search"
                   type="button"
                   onClick={() => setWoSearchQuery('')}
                   className="absolute right-2.5 top-2.5 text-muted-foreground hover:text-foreground"
@@ -746,7 +797,8 @@ export function PRGatingDashboard({
                               <Button
                                 size="sm"
                                 onClick={() => {
-                                  if (linkedPr) onUnlockWorkOrder(wo.id, linkedPr.id);
+                                  if (linkedPr)
+                                    setPendingDecision({ kind: 'unlock', wo, pr: linkedPr });
                                 }}
                                 disabled={!linkedPr || linkedPr.status !== 'approved'}
                               >
@@ -758,7 +810,13 @@ export function PRGatingDashboard({
                                   <Button
                                     size="sm"
                                     variant="warning"
-                                    onClick={() => onUpdateFulfillment(wo.id, 'in_maintenance')}
+                                    onClick={() =>
+                                      setPendingDecision({
+                                        kind: 'fulfillment',
+                                        wo,
+                                        step: 'in_maintenance',
+                                      })
+                                    }
                                   >
                                     Send to Shop <ArrowRight className="h-3.5 w-3.5 ml-1" />
                                   </Button>
@@ -767,7 +825,13 @@ export function PRGatingDashboard({
                                   <Button
                                     size="sm"
                                     variant="secondary"
-                                    onClick={() => onUpdateFulfillment(wo.id, 'work_completed')}
+                                    onClick={() =>
+                                      setPendingDecision({
+                                        kind: 'fulfillment',
+                                        wo,
+                                        step: 'work_completed',
+                                      })
+                                    }
                                   >
                                     Mark Completed
                                   </Button>
@@ -777,7 +841,11 @@ export function PRGatingDashboard({
                                     size="sm"
                                     variant="success"
                                     onClick={() =>
-                                      onUpdateFulfillment(wo.id, 'vehicle_operational')
+                                      setPendingDecision({
+                                        kind: 'fulfillment',
+                                        wo,
+                                        step: 'vehicle_operational',
+                                      })
                                     }
                                   >
                                     <Truck className="h-3.5 w-3.5 mr-1" /> Release to Fleet
@@ -862,7 +930,8 @@ export function PRGatingDashboard({
                             size="sm"
                             className="w-full"
                             onClick={() => {
-                              if (linkedPr) onUnlockWorkOrder(wo.id, linkedPr.id);
+                              if (linkedPr)
+                                setPendingDecision({ kind: 'unlock', wo, pr: linkedPr });
                             }}
                             disabled={!linkedPr || linkedPr.status !== 'approved'}
                           >
@@ -875,7 +944,13 @@ export function PRGatingDashboard({
                                 size="sm"
                                 variant="warning"
                                 className="w-full"
-                                onClick={() => onUpdateFulfillment(wo.id, 'in_maintenance')}
+                                onClick={() =>
+                                  setPendingDecision({
+                                    kind: 'fulfillment',
+                                    wo,
+                                    step: 'in_maintenance',
+                                  })
+                                }
                               >
                                 Send to Shop <ArrowRight className="h-3.5 w-3.5 ml-1" />
                               </Button>
@@ -885,7 +960,13 @@ export function PRGatingDashboard({
                                 size="sm"
                                 variant="secondary"
                                 className="w-full"
-                                onClick={() => onUpdateFulfillment(wo.id, 'work_completed')}
+                                onClick={() =>
+                                  setPendingDecision({
+                                    kind: 'fulfillment',
+                                    wo,
+                                    step: 'work_completed',
+                                  })
+                                }
                               >
                                 Mark Completed
                               </Button>
@@ -895,7 +976,13 @@ export function PRGatingDashboard({
                                 size="sm"
                                 variant="success"
                                 className="w-full"
-                                onClick={() => onUpdateFulfillment(wo.id, 'vehicle_operational')}
+                                onClick={() =>
+                                  setPendingDecision({
+                                    kind: 'fulfillment',
+                                    wo,
+                                    step: 'vehicle_operational',
+                                  })
+                                }
                               >
                                 <Truck className="h-3.5 w-3.5 mr-1" /> Release to Fleet
                               </Button>
@@ -933,6 +1020,44 @@ export function PRGatingDashboard({
           )}
         </CardContent>
       </Card>
+
+      <ConfirmDialog
+        open={pendingDecision !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingDecision(null);
+        }}
+        onConfirm={confirmPendingDecision}
+        variant={pendingDecision?.kind === 'approve_pr' ? 'success' : 'primary'}
+        title={
+          pendingDecision?.kind === 'approve_pr'
+            ? `Approve ${pendingDecision.pr.prNumber}?`
+            : pendingDecision?.kind === 'unlock'
+              ? `Unlock ${pendingDecision.wo.workOrderNumber}?`
+              : pendingDecision?.kind === 'fulfillment'
+                ? FULFILLMENT_CONFIRM[pendingDecision.step].title
+                : ''
+        }
+        description={
+          pendingDecision?.kind === 'approve_pr'
+            ? `You are approving ₱${pendingDecision.pr.amount.toLocaleString('en-PH')} for ${pendingDecision.pr.department}: ${pendingDecision.pr.purpose}. This is recorded under your name.`
+            : pendingDecision?.kind === 'unlock'
+              ? `Repair work on ${pendingDecision.wo.vehiclePlate ?? 'this vehicle'} can start, funded by approved ${pendingDecision.pr.prNumber}.`
+              : pendingDecision?.kind === 'fulfillment'
+                ? FULFILLMENT_CONFIRM[pendingDecision.step].describe(
+                    pendingDecision.wo.vehiclePlate ?? pendingDecision.wo.workOrderNumber,
+                  )
+                : undefined
+        }
+        confirmText={
+          pendingDecision?.kind === 'approve_pr'
+            ? 'Approve spend'
+            : pendingDecision?.kind === 'unlock'
+              ? 'Unlock work order'
+              : pendingDecision?.kind === 'fulfillment'
+                ? FULFILLMENT_CONFIRM[pendingDecision.step].confirmText
+                : 'Confirm'
+        }
+      />
     </div>
   );
 }

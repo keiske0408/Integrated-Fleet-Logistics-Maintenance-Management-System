@@ -214,16 +214,35 @@ export function TSRFSubmissionTracker({
     totalCount,
     onTimePct: totalCount ? Math.round(((totalCount - summary.late) / totalCount) * 100) : 100,
   };
-  const updateFilter = (key: string, value: string, resetPage = true) => {
-    setSearchParams((previous) => {
-      const next = new URLSearchParams(previous);
-      if (value && value !== 'all') next.set(key, value);
-      else next.delete(key);
-      if (resetPage) next.delete('page');
-      return next;
-    });
+  const updateFilter = (key: string, value: string, resetPage = true, replace = false) => {
+    setSearchParams(
+      (previous) => {
+        const next = new URLSearchParams(previous);
+        if (value && value !== 'all') next.set(key, value);
+        else next.delete(key);
+        if (resetPage) next.delete('page');
+        return next;
+      },
+      { replace },
+    );
   };
-  const setSearchQuery = (value: string) => updateFilter('search', value);
+  // Typing updates the box immediately but the URL (and so the server query) only after a
+  // pause, replacing the history entry so Back doesn't step through every keystroke.
+  const [searchInput, setSearchInput] = useState(searchQuery);
+  useEffect(() => {
+    setSearchInput(searchQuery);
+  }, [searchQuery]);
+  useEffect(() => {
+    if (searchInput === searchQuery) return;
+    const timer = window.setTimeout(() => updateFilter('search', searchInput, true, true), 300);
+    return () => window.clearTimeout(timer);
+    // updateFilter is recreated each render; the timer only needs the latest input.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchInput, searchQuery]);
+  const setSearchQuery = (value: string) => {
+    setSearchInput(value);
+    updateFilter('search', value, true, true);
+  };
   const setStatusFilter = (value: string) => updateFilter('status', value);
   const setSlaFilter = (value: string) => updateFilter('sla', value);
   const setPageSize = (value: number) => updateFilter('pageSize', String(value));
@@ -456,13 +475,15 @@ export function TSRFSubmissionTracker({
               <Input
                 type="text"
                 placeholder="Search by request reference..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                aria-label="Search requests by reference"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
                 className="h-9 pl-9 text-xs"
               />
-              {searchQuery && (
+              {searchInput && (
                 <button
                   type="button"
+                  aria-label="Clear search"
                   onClick={() => setSearchQuery('')}
                   className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
                 >
@@ -587,17 +608,6 @@ export function TSRFSubmissionTracker({
         </CardContent>
       </Card>
 
-      {/* ─── Error Notification ─── */}
-      {error && (
-        <div
-          role="alert"
-          className="flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive"
-        >
-          <AlertTriangle className="h-4 w-4 shrink-0" />
-          <span>{error}</span>
-        </div>
-      )}
-
       {/* ─── Data Registry Table (Stage hidden, Department prominent) ─── */}
       <Card className="overflow-hidden border-border/70 shadow-xs">
         {/* Desktop Table View (Hidden on mobile < 768px) */}
@@ -647,6 +657,32 @@ export function TSRFSubmissionTracker({
                     </td>
                   </tr>
                 ))
+              ) : error ? (
+                <tr>
+                  <td colSpan={8} className="px-4 py-12 text-center">
+                    <div
+                      role="alert"
+                      className="mx-auto flex max-w-sm flex-col items-center justify-center space-y-2"
+                    >
+                      <div className="rounded-full bg-destructive/10 p-3 text-destructive">
+                        <AlertTriangle className="h-6 w-6" />
+                      </div>
+                      <p className="text-sm font-semibold text-foreground">
+                        Requests couldn&apos;t be loaded
+                      </p>
+                      <p className="text-xs text-muted-foreground">{error}</p>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="mt-2 text-xs gap-1.5"
+                        onClick={() => setReloadToken((c) => c + 1)}
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        Retry
+                      </Button>
+                    </div>
+                  </td>
+                </tr>
               ) : paginatedSubmissions.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="px-4 py-12 text-center">
@@ -847,6 +883,30 @@ export function TSRFSubmissionTracker({
                 </div>
               ))}
             </div>
+          ) : error ? (
+            <div className="px-4 py-12 text-center">
+              <div
+                role="alert"
+                className="mx-auto flex max-w-sm flex-col items-center justify-center space-y-2"
+              >
+                <div className="rounded-full bg-destructive/10 p-3 text-destructive">
+                  <AlertTriangle className="h-6 w-6" />
+                </div>
+                <p className="text-sm font-semibold text-foreground">
+                  Requests couldn&apos;t be loaded
+                </p>
+                <p className="text-xs text-muted-foreground">{error}</p>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="mt-2 text-xs gap-1.5"
+                  onClick={() => setReloadToken((c) => c + 1)}
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Retry
+                </Button>
+              </div>
+            </div>
           ) : paginatedSubmissions.length === 0 ? (
             <div className="px-4 py-12 text-center">
               <div className="mx-auto flex max-w-sm flex-col items-center justify-center space-y-2">
@@ -1038,6 +1098,7 @@ export function TSRFSubmissionTracker({
                   className="h-7 w-7 p-0"
                   disabled={safeCurrentPage <= 1}
                   onClick={() => setCurrentPage(1)}
+                  aria-label="First Page"
                   title="First Page"
                 >
                   <ChevronsLeft className="h-3.5 w-3.5" />
@@ -1048,6 +1109,7 @@ export function TSRFSubmissionTracker({
                   className="h-7 w-7 p-0"
                   disabled={safeCurrentPage <= 1}
                   onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                  aria-label="Previous Page"
                   title="Previous Page"
                 >
                   <ChevronLeft className="h-3.5 w-3.5" />
@@ -1063,6 +1125,7 @@ export function TSRFSubmissionTracker({
                   className="h-7 w-7 p-0"
                   disabled={safeCurrentPage >= totalPages}
                   onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                  aria-label="Next Page"
                   title="Next Page"
                 >
                   <ChevronRight className="h-3.5 w-3.5" />
@@ -1073,6 +1136,7 @@ export function TSRFSubmissionTracker({
                   className="h-7 w-7 p-0"
                   disabled={safeCurrentPage >= totalPages}
                   onClick={() => setCurrentPage(totalPages)}
+                  aria-label="Last Page"
                   title="Last Page"
                 >
                   <ChevronsRight className="h-3.5 w-3.5" />

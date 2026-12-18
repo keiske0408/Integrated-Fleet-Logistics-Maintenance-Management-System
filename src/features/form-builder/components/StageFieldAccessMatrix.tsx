@@ -594,6 +594,7 @@ export const StageFieldAccessMatrix: React.FC<StageFieldAccessMatrixProps> = Rea
                         type="button"
                         onClick={() => setFieldSearch('')}
                         className="absolute right-2.5 top-2.5 text-muted-foreground hover:text-foreground cursor-pointer"
+                        aria-label="Clear filter"
                         title="Clear filter"
                       >
                         <X className="h-3.5 w-3.5" />

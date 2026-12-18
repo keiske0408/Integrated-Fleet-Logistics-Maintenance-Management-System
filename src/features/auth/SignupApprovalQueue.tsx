@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { useToast } from '@/components/ui/toast';
 import { apiFetch } from '@/lib/api';
 import { Building2, Check, Clock3, Inbox, RefreshCw, X } from 'lucide-react';
@@ -23,7 +24,7 @@ type RequestStatus = 'pending' | 'approved' | 'rejected';
 const REQUEST_STATUSES: Array<{ value: RequestStatus; label: string }> = [
   { value: 'pending', label: 'Pending' },
   { value: 'approved', label: 'Approved' },
-  { value: 'rejected', label: 'Disapproved' },
+  { value: 'rejected', label: 'Rejected' },
 ];
 
 interface SignupOptions {
@@ -38,7 +39,12 @@ export function SignupApprovalQueue() {
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState('');
+  const [pendingReject, setPendingReject] = useState<PendingSignup | null>(null);
   const { success: toastSuccess, error: toastError } = useToast();
+
+  // The select shows this same fallback, so approving submits exactly what the admin sees.
+  const selectedRole = (signup: PendingSignup) =>
+    roles[signup.id] ?? signup.requestedRole ?? approvalRoles[0]?.key ?? '';
 
   useEffect(() => {
     void apiFetch('/api/auth/signup/options')
@@ -84,7 +90,7 @@ export function SignupApprovalQueue() {
           ...(approve
             ? {
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ role: roles[signup.id] ?? 'department_requester' }),
+                body: JSON.stringify({ role: selectedRole(signup) }),
               }
             : {}),
         },
@@ -96,7 +102,7 @@ export function SignupApprovalQueue() {
       toastSuccess(
         approve
           ? `${signup.name} approved and added to Users.`
-          : `${signup.name}'s request disapproved.`,
+          : `${signup.name}'s request rejected.`,
       );
       await loadRequests(requestStatus);
     } catch (cause) {
@@ -124,6 +130,7 @@ export function SignupApprovalQueue() {
           variant="outline"
           size="icon"
           title="Refresh signup requests"
+          aria-label="Refresh signup requests"
           onClick={() => void loadRequests(requestStatus)}
           disabled={loading}
         >
@@ -203,7 +210,7 @@ export function SignupApprovalQueue() {
                         ? 'Pending'
                         : signup.status === 'approved'
                           ? 'Approved'
-                          : 'Disapproved'}
+                          : 'Rejected'}
                     </Badge>
                   </div>
                   <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
@@ -230,7 +237,7 @@ export function SignupApprovalQueue() {
                   <select
                     aria-label={`Assign role to ${signup.name}`}
                     className="h-9 min-w-48 rounded-md border border-border bg-background px-3 text-sm text-foreground"
-                    value={roles[signup.id] ?? signup.requestedRole ?? approvalRoles[0]?.key ?? ''}
+                    value={selectedRole(signup)}
                     onChange={(event) =>
                       setRoles((previous) => ({ ...previous, [signup.id]: event.target.value }))
                     }
@@ -246,7 +253,9 @@ export function SignupApprovalQueue() {
                     type="button"
                     size="sm"
                     onClick={() => void decide(signup, true)}
-                    disabled={busyId === signup.id || approvalRoles.length === 0}
+                    disabled={
+                      busyId === signup.id || approvalRoles.length === 0 || !selectedRole(signup)
+                    }
                     title="Approve and assign role"
                   >
                     <Check className="mr-1.5 h-4 w-4" /> Approve
@@ -255,7 +264,7 @@ export function SignupApprovalQueue() {
                     type="button"
                     size="sm"
                     variant="outline"
-                    onClick={() => void decide(signup, false)}
+                    onClick={() => setPendingReject(signup)}
                     disabled={busyId === signup.id}
                     title="Reject signup request"
                   >
@@ -267,6 +276,27 @@ export function SignupApprovalQueue() {
           ))}
         </div>
       )}
+
+      <ConfirmDialog
+        open={pendingReject !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingReject(null);
+        }}
+        title="Reject signup request?"
+        description={
+          pendingReject
+            ? `${pendingReject.name} (${pendingReject.email}) will not get a Fleet account. They would need to sign up again.`
+            : undefined
+        }
+        confirmText="Reject request"
+        variant="destructive"
+        isLoading={pendingReject !== null && busyId === pendingReject.id}
+        onConfirm={async () => {
+          if (!pendingReject) return;
+          await decide(pendingReject, false);
+          setPendingReject(null);
+        }}
+      />
     </section>
   );
 }

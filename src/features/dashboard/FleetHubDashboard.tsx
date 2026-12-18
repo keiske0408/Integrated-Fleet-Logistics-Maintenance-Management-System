@@ -287,7 +287,7 @@ export function FleetHubDashboard() {
             <option value="procurement">Procurement Team</option>
           </select>
           <Badge variant="secondary" className="capitalize text-[11px] font-mono">
-            {currentRole.replace('_', ' ')}
+            {currentRole.replace(/_/g, ' ')}
           </Badge>
         </div>
       </header>

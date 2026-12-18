@@ -751,6 +751,7 @@ export function PinManagementPanel({
                 size="sm"
                 onClick={onToggleSidebar}
                 className="hidden lg:flex p-1.5 h-8 w-8 text-muted-foreground hover:text-foreground"
+                aria-label={sidebarCollapsed ? 'Show catalog sidebar' : 'Hide catalog sidebar'}
                 title={sidebarCollapsed ? 'Show catalog sidebar' : 'Hide catalog sidebar'}
               >
                 {sidebarCollapsed ? (
@@ -882,6 +883,7 @@ export function PinManagementPanel({
               />
               {itemSearch && (
                 <button
+                  aria-label="Clear search"
                   type="button"
                   onClick={() => setItemSearch('')}
                   className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
@@ -1096,6 +1098,7 @@ export function PinManagementPanel({
                               type="button"
                               onClick={() => openEditBudgetItem(item)}
                               className="p-1.5 rounded-md text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors"
+                              aria-label="Edit budget item"
                               title="Edit budget item"
                             >
                               <Pencil className="h-3.5 w-3.5" />
@@ -1106,6 +1109,7 @@ export function PinManagementPanel({
                                   type="button"
                                   onClick={() => void handleDeleteBudgetItem(item)}
                                   className="p-1.5 rounded-md text-destructive hover:bg-destructive/10 transition-colors"
+                                  aria-label="Confirm delete"
                                   title="Confirm delete"
                                 >
                                   <Check className="h-3.5 w-3.5" />
@@ -1114,6 +1118,7 @@ export function PinManagementPanel({
                                   type="button"
                                   onClick={() => setConfirmDeleteItemId(null)}
                                   className="p-1.5 rounded-md text-muted-foreground hover:bg-accent transition-colors"
+                                  aria-label="Cancel"
                                   title="Cancel"
                                 >
                                   <X className="h-3.5 w-3.5" />
@@ -1124,6 +1129,7 @@ export function PinManagementPanel({
                                 type="button"
                                 onClick={() => setConfirmDeleteItemId(item.id)}
                                 className="p-1.5 rounded-md text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
+                                aria-label="Delete budget item"
                                 title="Delete budget item"
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
@@ -1273,6 +1279,7 @@ export function PinManagementPanel({
               </p>
             </div>
             <button
+              aria-label="Close"
               type="button"
               onClick={() => setItemModalOpen(false)}
               className="text-muted-foreground hover:text-foreground p-1 rounded-lg hover:bg-muted"
@@ -1396,6 +1403,9 @@ export function PinManagementPanel({
               size="sm"
               onClick={onToggleSidebar}
               className="hidden lg:flex p-1.5 h-8 w-8 text-muted-foreground hover:text-foreground"
+              aria-label={
+                sidebarCollapsed ? 'Show catalog sidebar' : 'Hide catalog sidebar for wider view'
+              }
               title={
                 sidebarCollapsed ? 'Show catalog sidebar' : 'Hide catalog sidebar for wider view'
               }
@@ -1462,6 +1472,7 @@ export function PinManagementPanel({
             />
             {search && (
               <button
+                aria-label="Clear search"
                 type="button"
                 onClick={() => setSearch('')}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
@@ -1587,6 +1598,7 @@ export function PinManagementPanel({
                           type="button"
                           onClick={() => openEditPin(pin)}
                           className="p-1.5 rounded-md text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors"
+                          aria-label="Edit PIN"
                           title="Edit PIN"
                         >
                           <Pencil className="h-3.5 w-3.5" />
@@ -1597,6 +1609,7 @@ export function PinManagementPanel({
                               type="button"
                               onClick={() => setPinToDelete(pin)}
                               className="p-1.5 rounded-md text-destructive hover:bg-destructive/10 transition-colors"
+                              aria-label="Confirm delete"
                               title="Confirm delete"
                             >
                               <Check className="h-3.5 w-3.5" />
@@ -1605,6 +1618,7 @@ export function PinManagementPanel({
                               type="button"
                               onClick={() => setConfirmDeletePinId(null)}
                               className="p-1.5 rounded-md text-muted-foreground hover:bg-accent transition-colors"
+                              aria-label="Cancel"
                               title="Cancel"
                             >
                               <X className="h-3.5 w-3.5" />
@@ -1615,6 +1629,7 @@ export function PinManagementPanel({
                             type="button"
                             onClick={() => setConfirmDeletePinId(pin.id)}
                             className="p-1.5 rounded-md text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
+                            aria-label="Delete PIN"
                             title="Delete PIN"
                           >
                             <Trash2 className="h-3.5 w-3.5" />

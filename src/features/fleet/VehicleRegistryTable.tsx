@@ -189,6 +189,7 @@ export function VehicleRegistryTable({
             />
             {searchQuery && (
               <button
+                aria-label="Clear search"
                 type="button"
                 onClick={() => setSearchQuery('')}
                 className="absolute right-2.5 top-2.5 text-muted-foreground hover:text-foreground"
@@ -212,6 +213,7 @@ export function VehicleRegistryTable({
               <option value="pms_due">PMS Overdue</option>
               <option value="pms_approaching">Approaching PMS</option>
               <option value="in_maintenance">In Maintenance</option>
+              <option value="decommissioned">Decommissioned</option>
             </select>
 
             {/* Vehicle Type Select */}
@@ -380,7 +382,9 @@ export function VehicleRegistryTable({
                         </td>
 
                         <td className="py-3.5 px-4">
-                          {v.status === 'in_maintenance' ? (
+                          {v.status === 'decommissioned' ? (
+                            <Badge variant="outline">Decommissioned</Badge>
+                          ) : v.status === 'in_maintenance' ? (
                             <Badge variant="secondary">In Maintenance</Badge>
                           ) : isDue ? (
                             <Badge
@@ -448,7 +452,9 @@ export function VehicleRegistryTable({
                         </div>
                       </div>
                       <div>
-                        {v.status === 'in_maintenance' ? (
+                        {v.status === 'decommissioned' ? (
+                          <Badge variant="outline">Decommissioned</Badge>
+                        ) : v.status === 'in_maintenance' ? (
                           <Badge variant="secondary">In Maintenance</Badge>
                         ) : isDue ? (
                           <Badge variant="destructive" className="flex items-center space-x-1">

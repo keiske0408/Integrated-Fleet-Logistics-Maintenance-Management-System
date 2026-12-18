@@ -177,6 +177,7 @@ export const FieldPaletteSidebar: React.FC<FieldPaletteSidebarProps> = React.mem
                     variant="ghost"
                     size="icon"
                     className="h-6 w-6 shrink-0 opacity-40 group-hover:opacity-100"
+                    aria-label={`Add ${meta.label}`}
                     title={`Add ${meta.label}`}
                     onClick={() => addField(item.type)}
                   >

@@ -35,6 +35,14 @@
     --input: 216 20% 88%;
     --ring: 221 83% 53%;
 
+    /* Status colours: solid fills carry white text at >= 4.5:1 (WCAG AA) in both themes. */
+    --success: 163 94% 24%;
+    --success-foreground: 0 0% 100%;
+    --warning: 26 90% 37%;
+    --warning-foreground: 0 0% 100%;
+    --info: 201 96% 32%;
+    --info-foreground: 0 0% 100%;
+
     --radius: 0.5rem;
   }
 
@@ -66,6 +74,14 @@
     --border: 217 24% 20%;
     --input: 217 24% 20%;
     --ring: 224 76% 48%;
+
+    /* Status colours: solid fills carry white text at >= 4.5:1 (WCAG AA) in both themes. */
+    --success: 163 94% 24%;
+    --success-foreground: 0 0% 100%;
+    --warning: 26 90% 37%;
+    --warning-foreground: 0 0% 100%;
+    --info: 201 96% 32%;
+    --info-foreground: 0 0% 100%;
   }
 }
 

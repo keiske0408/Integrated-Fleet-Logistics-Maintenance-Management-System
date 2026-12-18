@@ -247,6 +247,7 @@ export function SidebarLayout({ notifications = 0 }: SidebarLayoutProps) {
             </Avatar>
             <button
               onClick={logout}
+              aria-label="Sign Out"
               title="Sign Out"
               className="text-muted-foreground hover:text-destructive transition-colors p-1.5 rounded-lg hover:bg-destructive/10"
             >
@@ -264,6 +265,7 @@ export function SidebarLayout({ notifications = 0 }: SidebarLayoutProps) {
             </div>
             <button
               onClick={logout}
+              aria-label="Sign Out"
               title="Sign Out"
               className="text-muted-foreground hover:text-destructive transition-colors p-1.5 rounded-lg hover:bg-destructive/10 shrink-0"
             >
@@ -289,6 +291,7 @@ export function SidebarLayout({ notifications = 0 }: SidebarLayoutProps) {
         <button
           onClick={() => setCollapsed(!collapsed)}
           className="absolute -right-3 top-[72px] z-10 p-0.5 bg-card border border-border rounded-full text-muted-foreground hover:text-foreground hover:bg-accent transition-all shadow-sm"
+          aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
         >
           {collapsed ? (
@@ -318,6 +321,7 @@ export function SidebarLayout({ notifications = 0 }: SidebarLayoutProps) {
         <header className="bg-card border-b border-border px-4 md:px-6 h-14 flex items-center justify-between shrink-0">
           {/* Mobile menu */}
           <button
+            aria-label="Open navigation menu"
             className="md:hidden text-muted-foreground hover:text-foreground transition-colors p-1"
             onClick={() => setMobileOpen(true)}
           >
@@ -337,20 +341,51 @@ export function SidebarLayout({ notifications = 0 }: SidebarLayoutProps) {
             <button
               onClick={toggleTheme}
               className="md:hidden text-muted-foreground hover:text-foreground transition-colors p-1.5 rounded-lg hover:bg-accent"
+              aria-label="Toggle theme"
               title="Toggle theme"
             >
               {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
 
-            {/* Notification bell */}
-            <button className="relative text-muted-foreground hover:text-foreground transition-colors p-1.5 rounded-lg hover:bg-accent">
-              <Bell className="h-4 w-4" />
-              {notifications > 0 && (
-                <span className="absolute -top-0.5 -right-0.5 h-4 w-4 bg-destructive text-white text-[9px] font-bold rounded-full flex items-center justify-center">
-                  {notifications}
+            {/* Attention count (PMS-due vehicles + pending PRs); both are broken down on the dashboard. */}
+            {(() => {
+              const bellLabel =
+                notifications > 0
+                  ? `${notifications} item${notifications === 1 ? '' : 's'} need attention: PMS due or PRs pending`
+                  : 'Nothing needs attention';
+              const bellContent = (
+                <>
+                  <Bell className="h-4 w-4" aria-hidden="true" />
+                  {notifications > 0 && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute -top-0.5 -right-0.5 h-4 w-4 bg-destructive text-white text-[9px] font-bold rounded-full flex items-center justify-center"
+                    >
+                      {notifications}
+                    </span>
+                  )}
+                </>
+              );
+              return hasPermission('view:dashboard') ? (
+                <NavLink
+                  to={PAGE_ROUTES.dashboard}
+                  aria-label={`${bellLabel}. Open dashboard`}
+                  title={bellLabel}
+                  className="relative text-muted-foreground hover:text-foreground transition-colors p-1.5 rounded-lg hover:bg-accent"
+                >
+                  {bellContent}
+                </NavLink>
+              ) : (
+                <span
+                  role="img"
+                  aria-label={bellLabel}
+                  title={bellLabel}
+                  className="relative text-muted-foreground p-1.5"
+                >
+                  {bellContent}
                 </span>
-              )}
-            </button>
+              );
+            })()}
 
             {/* Role badge */}
             {currentUser &&

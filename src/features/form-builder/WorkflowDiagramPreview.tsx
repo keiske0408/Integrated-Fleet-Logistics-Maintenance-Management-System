@@ -505,6 +505,7 @@ export function WorkflowDiagramPreview({
               variant="ghost"
               size="icon"
               className="h-7 w-7 rounded-md"
+              aria-label="Zoom out"
               title="Zoom out"
               onClick={() => setZoom((z) => Math.max(0.65, Number((z - 0.1).toFixed(2))))}
             >
@@ -518,6 +519,7 @@ export function WorkflowDiagramPreview({
               variant="ghost"
               size="icon"
               className="h-7 w-7 rounded-md"
+              aria-label="Zoom in"
               title="Zoom in"
               onClick={() => setZoom((z) => Math.min(1.4, Number((z + 0.1).toFixed(2))))}
             >
@@ -528,6 +530,7 @@ export function WorkflowDiagramPreview({
               variant="ghost"
               size="icon"
               className="h-7 w-7 rounded-md text-[10px]"
+              aria-label="Reset Zoom"
               title="Reset Zoom"
               onClick={() => setZoom(1)}
             >
