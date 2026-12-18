@@ -212,13 +212,3 @@ export const DialogFooter = ({ className, ...props }: React.HTMLAttributes<HTMLD
   />
 );
 DialogFooter.displayName = 'DialogFooter';
-
-// Aliases for Modal naming convention
-export {
-  Dialog as Modal,
-  DialogHeader as ModalHeader,
-  DialogTitle as ModalTitle,
-  DialogDescription as ModalDescription,
-  DialogFooter as ModalFooter,
-};
-export type ModalProps = DialogProps;

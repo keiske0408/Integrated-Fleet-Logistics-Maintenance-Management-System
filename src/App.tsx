@@ -3,7 +3,7 @@ import { Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth, LoginPage } from '@/features/auth';
 import { RolesProvider, useRoles, type Permission } from '@/features/roles';
 import { ThemeProvider } from '@/features/theme';
-import { ReferenceDataProvider } from '@/features/maintenance';
+import { LovProvider } from '@/features/lov';
 import { ActivityLogProvider, useActivityLog } from '@/features/activity';
 import { SidebarLayout, PAGE_ROUTES } from '@/components/layout';
 import type { VehicleItem } from '@/features/fleet';
@@ -925,11 +925,11 @@ export function App() {
         <RolesProvider>
           <AuthProvider>
             <ActivityLogProvider>
-              <ReferenceDataProvider>
+              <LovProvider>
                 <RoleSyncBridge>
                   <InnerApp />
                 </RoleSyncBridge>
-              </ReferenceDataProvider>
+              </LovProvider>
             </ActivityLogProvider>
           </AuthProvider>
         </RolesProvider>

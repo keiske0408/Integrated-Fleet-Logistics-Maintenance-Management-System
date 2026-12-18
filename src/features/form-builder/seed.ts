@@ -1,4 +1,4 @@
-import type { TSRFFormData } from '@/features/logistics/TSRFForm';
+import type { TSRFFormData } from '@/features/logistics/tsrfFormData';
 import type { FormDefinition, FormField, FormValues, FormWorkflow } from './types';
 
 const returnedRequestorFieldAccess = Object.fromEntries(

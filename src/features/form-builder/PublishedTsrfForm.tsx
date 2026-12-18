@@ -10,7 +10,7 @@ import { projectFormValuesToDefinition, serializeTsrfValues, TSRF_V1 } from './s
 import type { FormDefinition, FormValues, FormWorkflow } from './types';
 import { stagePermissionsForRole } from './preview';
 import { useAuth } from '@/features/auth/AuthContext';
-import type { TSRFFormData } from '@/features/logistics/TSRFForm';
+import type { TSRFFormData } from '@/features/logistics/tsrfFormData';
 import { apiFetch } from '@/lib/api';
 import { diffFormDefinitions } from './versionDiff';
 import {
@@ -260,58 +260,6 @@ export function PublishedTsrfForm({ onSubmit }: PublishedTsrfFormProps) {
             </div>
           );
         })()}
-        {/* <Card className="border-primary/25 bg-primary/5 shadow-xs">
-          <CardContent className="p-4 sm:p-5">
-            <div className="flex items-start gap-3">
-              <div className="rounded-xl bg-primary/10 p-2.5 text-primary">
-                <ClipboardList className="h-5 w-5" />
-              </div>
-              <div className="flex-1 space-y-3">
-                <div>
-                  <h3 className="text-sm font-semibold text-foreground">
-                    Fleet Logistics Intake Protocol
-                  </h3>
-                  <p className="text-xs text-muted-foreground mt-0.5">
-                    Ensure complete schedule and passenger/cargo information for rapid review and
-                    vehicle allocation.
-                  </p>
-                </div>
-
-                <div className="grid gap-3 sm:grid-cols-3">
-                  <div className="rounded-lg border border-border/60 bg-background/80 p-3 space-y-1">
-                    <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                      <Calendar className="h-3.5 w-3.5 text-primary" />
-                      <span>1. Schedule & Purpose</span>
-                    </div>
-                    <p className="text-[11px] text-muted-foreground">
-                      Specify project purpose, department, departure date, and call time.
-                    </p>
-                  </div>
-
-                  <div className="rounded-lg border border-border/60 bg-background/80 p-3 space-y-1">
-                    <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                      <MapPin className="h-3.5 w-3.5 text-primary" />
-                      <span>2. Route & Manifest</span>
-                    </div>
-                    <p className="text-[11px] text-muted-foreground">
-                      Enter origin, destination, intermediate drop-offs, and passenger list.
-                    </p>
-                  </div>
-
-                  <div className="rounded-lg border border-border/60 bg-background/80 p-3 space-y-1">
-                    <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                      <ShieldCheck className="h-3.5 w-3.5 text-primary" />
-                      <span>3. Approval & Dispatch</span>
-                    </div>
-                    <p className="text-[11px] text-muted-foreground">
-                      Automatic routing through endorsement, gating, and dispatch queues.
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </CardContent>
-        </Card> */}
 
         {/* Form Renderer */}
         {loadingDefinition ? (

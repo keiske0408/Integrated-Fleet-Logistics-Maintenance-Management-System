@@ -41,12 +41,10 @@ src/
 │   │   └── index.ts
 │   │
 │   ├── logistics/        # Transportation Service Request - TSRF (Module A)
-│   │   ├── TSRFForm.tsx            # Multi-stop routes, manifests, cargo, cutoff check
-│   │   ├── TSRFFormExample.tsx     # Hook-form & Zod schema validation
+│   │   ├── tsrfFormData.ts         # TSRF request shape used by legacy endpoints and the request log
 │   │   └── index.ts
 │   │
 │   ├── maintenance/      # Maintenance Reference Data & Tweak UI
-│   │   ├── ReferenceDataContext.tsx # Dropdown store (Depts, Vehicle Types, Categories, Vendors)
 │   │   ├── ReferenceDataPage.tsx    # Tweak UI panel, sorting, CSV export, column toggles
 │   │   └── index.ts
 │   │
@@ -66,7 +64,6 @@ src/
 │
 ├── lib/                  # Shared utility libraries
 │   ├── utils.ts          # clsx + tailwind-merge (cn helper)
-│   └── logger.ts         # Structured client-side logger
 │
 ├── styles/ or index.css  # Tailwind CSS base and theme variable definitions
 └── main.tsx              # React DOM bootstrap entry point
