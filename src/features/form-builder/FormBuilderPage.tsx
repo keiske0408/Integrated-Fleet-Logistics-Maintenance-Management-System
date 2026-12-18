@@ -58,7 +58,7 @@ import { moveFieldWithinSections } from './reorder';
 import { parseFormDefinitionImport } from './importSchema';
 import { diffFormDefinitions, diffFormWorkflows } from './versionDiff';
 import { resolveDraftSaveRequest } from './draftPersistence';
-import { createEditorHistory, editorHistoryReducer } from './editorHistory';
+import { createEditorHistory, editorHistoryReducer, historyShortcut } from './editorHistory';
 import { FieldPaletteSidebar, PALETTE, PALETTE_META } from './components/FieldPaletteSidebar';
 import {
   VisibilityEditor,
@@ -66,6 +66,13 @@ import {
   RequirementSelect,
 } from './components/FieldLogicEditors';
 import { FormBuilderModals } from './components/FormBuilderModals';
+import {
+  PublishProblemsDialog,
+  PublishReviewDialog,
+  VersionChangeList,
+} from './components/PublishReviewDialogs';
+import { describePublishProblems } from './publishProblems';
+import type { PublishProblem, PublishProblemTarget } from './publishProblems';
 import { WorkflowStageMatrix, WORKFLOW_ROLES } from './components/WorkflowStageMatrix';
 import { StageFieldAccessMatrix } from './components/StageFieldAccessMatrix';
 import { FormDesignPanel } from './components/FormDesignPanel';
@@ -828,6 +835,8 @@ export function FormBuilderPage() {
   const [showRetireConfirmModal, setShowRetireConfirmModal] = useState(false);
   const [restrictedStagesToConfirm, setRestrictedStagesToConfirm] = useState<string[]>([]);
   const [showRestrictedConfirm, setShowRestrictedConfirm] = useState(false);
+  const [publishProblems, setPublishProblems] = useState<PublishProblem[]>([]);
+  const [showPublishReview, setShowPublishReview] = useState(false);
   const [retiredKeysToConfirm, setRetiredKeysToConfirm] = useState<string[]>([]);
   const [fieldToDeletePrompt, setFieldToDeletePrompt] = useState<{
     field: FormField;
@@ -846,7 +855,7 @@ export function FormBuilderPage() {
     if (window.innerWidth < 1024) {
       setMobileStudioView('properties');
     }
-    propertiesPanelRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    propertiesPanelRef.current?.scrollTo?.({ top: 0, behavior: 'smooth' });
   };
   const [preview, setPreview] = useState(() => Boolean(routeRole && routeStage));
   const [isTransitioningView, setIsTransitioningView] = useState(false);
@@ -1334,16 +1343,17 @@ export function FormBuilderPage() {
     toastSuccess(removedFieldLabel ? `Field "${removedFieldLabel}" removed.` : 'Field removed.');
   };
 
-  const publish = async (bypassRetireCheck = false, acknowledgeRestrictedStages: string[] = []) => {
+  const publish = async (
+    bypassRetireCheck = false,
+    acknowledgeRestrictedStages: string[] = [],
+    reviewed = false,
+  ) => {
     const pruned = pruneWorkflowForFields(
       workflow,
       fields,
       definition.sections.map((section) => section.id),
     );
     const activeWorkflow = pruned.workflow;
-    if (pruned.modified) {
-      setWorkflow(activeWorkflow);
-    }
     const availableLovCodes = new Set(lists.map((list) => list.code));
     const statusListCode = activeWorkflow.statusListCode?.trim() || 'WORKFLOW_STATUSES';
     const activeStatusItems = getActiveItems(statusListCode);
@@ -1364,9 +1374,10 @@ export function FormBuilderPage() {
       ),
     ];
     if (errors.length) {
-      toastWarning(errors.join(' '));
+      setPublishProblems(describePublishProblems(errors, definition.sections));
       return;
     }
+    setPublishProblems([]);
     if (!draftVersionId) {
       toastWarning('Save a draft before publishing.');
       return;
@@ -1374,6 +1385,17 @@ export function FormBuilderPage() {
     if (editRevision > savedRevisionRef.current) {
       toastWarning('Wait for the current draft changes to save before publishing.');
       return;
+    }
+
+    // Authors see exactly what goes live before it does. Later confirmations (retired fields,
+    // restricted stages) arrive with bypassRetireCheck set, after this review was accepted.
+    if (!bypassRetireCheck && !reviewed) {
+      setShowPublishReview(true);
+      return;
+    }
+    // Applied only once publishing goes ahead: storing it earlier counts as an unsaved edit.
+    if (pruned.modified) {
+      setWorkflow(activeWorkflow);
     }
 
     const currentPublishedKeys = extractAllFieldKeys(publishedBaseline);
@@ -1458,6 +1480,25 @@ export function FormBuilderPage() {
     } finally {
       setSaving(false);
     }
+  };
+
+  const showPublishProblem = (target: PublishProblemTarget) => {
+    setPublishProblems([]);
+    if (target.kind === 'workflow') {
+      handleTabChange('workflow');
+      return;
+    }
+    handleTabChange('canvas');
+    if (target.kind === 'field') {
+      selectFieldAndScroll(target.fieldId);
+      return;
+    }
+    window.setTimeout(() => {
+      const section = document.getElementById(`section-${target.sectionId}`);
+      if (section && typeof section.scrollIntoView === 'function') {
+        section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }, 0);
   };
 
   const deleteDraft = async () => {
@@ -1659,6 +1700,20 @@ export function FormBuilderPage() {
     setEditRevision((revision) => revision + 1);
     dispatchEditorHistory({ type: 'redo' });
   };
+  const historyActionsRef = useRef({ undo: undoEdit, redo: redoEdit });
+  historyActionsRef.current = { undo: undoEdit, redo: redoEdit };
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      // A dialog owns the keyboard while it is open.
+      if (document.querySelector('[role="dialog"]')) return;
+      const action = historyShortcut(event);
+      if (!action) return;
+      event.preventDefault();
+      historyActionsRef.current[action]();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
   const updateField = (updates: Partial<FormField>) =>
     setDefinition((current) => ({
       ...current,
@@ -1815,7 +1870,7 @@ export function FormBuilderPage() {
     if (window.innerWidth < 1024) {
       setMobileStudioView('canvas');
     }
-    propertiesPanelRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    propertiesPanelRef.current?.scrollTo?.({ top: 0, behavior: 'smooth' });
   };
 
   const duplicateField = (fieldId: string) => {
@@ -1847,7 +1902,7 @@ export function FormBuilderPage() {
       if (createdField) {
         setSelectedId((createdField as FormField).id);
         setShowAdvancedFieldKey(false);
-        propertiesPanelRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+        propertiesPanelRef.current?.scrollTo?.({ top: 0, behavior: 'smooth' });
       }
       return { ...current, sections: newSections };
     });
@@ -2380,7 +2435,7 @@ export function FormBuilderPage() {
               variant="ghost"
               size="icon"
               className="h-9 w-9 text-muted-foreground hover:text-foreground"
-              title="Undo"
+              title="Undo (Ctrl+Z)"
               aria-label="Undo"
               disabled={editorHistory.past.length === 0}
               onClick={undoEdit}
@@ -2392,7 +2447,7 @@ export function FormBuilderPage() {
               variant="ghost"
               size="icon"
               className="h-9 w-9 text-muted-foreground hover:text-foreground"
-              title="Redo"
+              title="Redo (Ctrl+Y)"
               aria-label="Redo"
               disabled={editorHistory.future.length === 0}
               onClick={redoEdit}
@@ -2490,6 +2545,22 @@ export function FormBuilderPage() {
       </div>
 
       {/* Modal Dialogs */}
+      <PublishProblemsDialog
+        problems={publishProblems}
+        onClose={() => setPublishProblems([])}
+        onShow={showPublishProblem}
+      />
+      <PublishReviewDialog
+        open={showPublishReview}
+        onOpenChange={setShowPublishReview}
+        onConfirm={() => {
+          setShowPublishReview(false);
+          void publish(false, [], true);
+        }}
+        changes={versionChanges}
+        liveVersion={publishedBaseline?.version ?? null}
+        isLoading={saving}
+      />
       <FormBuilderModals
         showRestrictedConfirm={showRestrictedConfirm}
         setShowRestrictedConfirm={setShowRestrictedConfirm}
@@ -2597,25 +2668,9 @@ export function FormBuilderPage() {
               {publishedBaseline.version}.
             </p>
           ) : (
-            <ul className="mt-2 pt-2 border-t border-border/50 space-y-1.5 text-xs text-muted-foreground">
-              {versionChanges.map((change, index) => (
-                <li
-                  key={`${change.kind}-${change.path}-${index}`}
-                  className="flex items-start gap-1.5"
-                >
-                  <span className="font-semibold text-foreground capitalize">{change.action}</span>
-                  <span>
-                    {change.kind}{' '}
-                    <code className="px-1 py-0.5 rounded bg-muted font-mono text-[11px] text-foreground">
-                      {change.path}
-                    </code>
-                  </span>
-                  {change.details && change.details.length > 0 && (
-                    <span className="text-muted-foreground">({change.details.join(', ')})</span>
-                  )}
-                </li>
-              ))}
-            </ul>
+            <div className="mt-2 pt-2 border-t border-border/50">
+              <VersionChangeList changes={versionChanges} />
+            </div>
           )}
         </details>
       )}

@@ -61,3 +61,29 @@ export function editorHistoryReducer(
     future: [],
   };
 }
+
+/**
+ * Maps a keydown to an editor history action: Ctrl/Cmd+Z undoes, Ctrl+Y or Ctrl/Cmd+Shift+Z
+ * redoes. Returns null while the user types in a text control, which keeps its own undo.
+ */
+export function historyShortcut(event: {
+  key: string;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  shiftKey: boolean;
+  altKey: boolean;
+  target: EventTarget | null;
+}): 'undo' | 'redo' | null {
+  if (!(event.ctrlKey || event.metaKey) || event.altKey) return null;
+  const target = event.target as HTMLElement | null;
+  if (
+    target &&
+    (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
+  ) {
+    return null;
+  }
+  const key = event.key.toLowerCase();
+  if (key === 'z') return event.shiftKey ? 'redo' : 'undo';
+  if (key === 'y' && !event.shiftKey) return 'redo';
+  return null;
+}
