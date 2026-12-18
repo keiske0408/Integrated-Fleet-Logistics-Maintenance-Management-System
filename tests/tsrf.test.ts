@@ -85,7 +85,7 @@ describe('Domain Rule 5: TSRF Cutoff Time Flagging', () => {
 
   it('should not flag TSRF request submitted before 16:00 (4:00 PM) standard cutoff', () => {
     // 2:30 PM (14:30)
-    const submissionTime = new Date('2026-09-23T14:30:00');
+    const submissionTime = new Date('2026-09-23T14:30:00+08:00');
     const result = evaluateTsrfSubmissionTime(submissionTime);
 
     expect(result.isFlaggedAfterCutoff).toBe(false);
@@ -96,7 +96,7 @@ describe('Domain Rule 5: TSRF Cutoff Time Flagging', () => {
 
   it('should flag TSRF request submitted at 16:01 (after 4:00 PM standard cutoff)', () => {
     // 4:01 PM (16:01)
-    const submissionTime = new Date('2026-09-23T16:01:00');
+    const submissionTime = new Date('2026-09-23T16:01:00+08:00');
     const result = evaluateTsrfSubmissionTime(submissionTime);
 
     expect(result.isFlaggedAfterCutoff).toBe(true);
@@ -106,7 +106,7 @@ describe('Domain Rule 5: TSRF Cutoff Time Flagging', () => {
   });
 
   it('should flag TSRF request submitted late in the evening (e.g. 19:45)', () => {
-    const submissionTime = new Date('2026-09-23T19:45:00');
+    const submissionTime = new Date('2026-09-23T19:45:00+08:00');
     const result = evaluateTsrfSubmissionTime(submissionTime);
 
     expect(result.isFlaggedAfterCutoff).toBe(true);
@@ -116,7 +116,7 @@ describe('Domain Rule 5: TSRF Cutoff Time Flagging', () => {
     const customConfig = { cutoffHour: 14, cutoffMinute: 0 };
 
     // 14:15 is after custom 14:00 cutoff
-    const submissionTime = new Date('2026-09-23T14:15:00');
+    const submissionTime = new Date('2026-09-23T14:15:00+08:00');
     const result = evaluateTsrfSubmissionTime(submissionTime, customConfig);
 
     expect(result.isFlaggedAfterCutoff).toBe(true);
@@ -162,5 +162,16 @@ describe('Domain Rule 5: TSRF Cutoff Time Flagging', () => {
       project: 'Revised',
       passengers: [{ name: 'Ana Reyes' }],
     });
+  });
+
+  it('evaluates the cutoff in Manila time whatever the device time zone', () => {
+    // 08:30 UTC is 16:30 in Manila: late, even on a device set to UTC.
+    expect(evaluateTsrfSubmissionTime(new Date('2026-09-23T08:30:00Z')).isFlaggedAfterCutoff).toBe(
+      true,
+    );
+    // 07:00 UTC is 15:00 in Manila: on time.
+    expect(evaluateTsrfSubmissionTime(new Date('2026-09-23T07:00:00Z')).isFlaggedAfterCutoff).toBe(
+      false,
+    );
   });
 });

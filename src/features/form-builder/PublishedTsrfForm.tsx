@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, AlertTriangle, Clock } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
@@ -13,7 +13,11 @@ import { useAuth } from '@/features/auth/AuthContext';
 import type { TSRFFormData } from '@/features/logistics/TSRFForm';
 import { apiFetch } from '@/lib/api';
 import { diffFormDefinitions } from './versionDiff';
-import { evaluateTsrfSubmissionTime } from '@/domain/tsrf';
+import {
+  DEFAULT_TSRF_CUTOFF,
+  DEFAULT_TSRF_TIME_ZONE,
+  evaluateTsrfSubmissionTime,
+} from '@/domain/tsrf';
 
 export function describeIntakeRevision(before: FormDefinition, after: FormDefinition): string[] {
   return diffFormDefinitions(before, after)
@@ -112,6 +116,20 @@ export function PublishedTsrfForm({ onSubmit }: PublishedTsrfFormProps) {
     };
   }, [reloadDefinition]);
   const intakeStage = workflow?.stages.find((stage) => stage.id === workflow.initialStage);
+  // The banner follows the published form's own cutoff policy, evaluated in its time zone.
+  const cutoffConfig = useMemo(() => {
+    const [hour, minute] = (workflow?.cutoff?.time ?? '').split(':').map(Number);
+    return Number.isInteger(hour) && Number.isInteger(minute)
+      ? {
+          cutoffHour: hour,
+          cutoffMinute: minute,
+          timeZone: workflow?.cutoff?.timezone || DEFAULT_TSRF_TIME_ZONE,
+        }
+      : DEFAULT_TSRF_CUTOFF;
+  }, [workflow]);
+  const cutoffLabel = new Date(
+    Date.UTC(2000, 0, 1, cutoffConfig.cutoffHour, cutoffConfig.cutoffMinute),
+  ).toLocaleTimeString('en-PH', { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' });
   const intakePermissions = intakeStage
     ? stagePermissionsForRole(definition, intakeStage, currentUser?.role ?? '', 'edit')
     : undefined;
@@ -189,7 +207,7 @@ export function PublishedTsrfForm({ onSubmit }: PublishedTsrfFormProps) {
 
         {/* Proactive 4:00 PM Cutoff Alerting Banner (TICKET-109 / Deliverable G.2) */}
         {(() => {
-          const cutoffEval = evaluateTsrfSubmissionTime(new Date());
+          const cutoffEval = evaluateTsrfSubmissionTime(new Date(), cutoffConfig);
           if (cutoffEval.isFlaggedAfterCutoff) {
             return (
               <div
@@ -208,14 +226,17 @@ export function PublishedTsrfForm({ onSubmit }: PublishedTsrfFormProps) {
                       variant="destructive"
                       className="text-[10px] uppercase font-mono px-1.5 py-0"
                     >
-                      Past 4:00 PM
+                      Past {cutoffLabel}
                     </Badge>
                   </div>
                   <p className="text-xs text-muted-foreground leading-relaxed">
                     The current submission time is past the standard organization cutoff deadline (
-                    <strong>4:00 PM Asia/Manila</strong>). Requests filed now will be automatically
-                    flagged for late intake and will require mandatory Department Head justification
-                    before logistics dispatch can proceed.
+                    <strong>
+                      {cutoffLabel} {cutoffConfig.timeZone}
+                    </strong>
+                    ). Requests filed now will be automatically flagged for late intake and will
+                    require mandatory Department Head justification before logistics dispatch can
+                    proceed.
                   </p>
                 </div>
               </div>
@@ -226,7 +247,10 @@ export function PublishedTsrfForm({ onSubmit }: PublishedTsrfFormProps) {
               <div className="flex items-center gap-2">
                 <Clock className="h-4 w-4 text-primary" />
                 <span>
-                  Standard Logistics Intake Window: <strong>Until 4:00 PM Today</strong>
+                  Standard Logistics Intake Window:{' '}
+                  <strong>
+                    Until {cutoffLabel} today ({cutoffConfig.timeZone})
+                  </strong>
                 </span>
               </div>
               <span className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
