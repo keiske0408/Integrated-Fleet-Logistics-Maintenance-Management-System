@@ -21,7 +21,8 @@ import { Input } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { useAuth } from '@/features/auth/AuthContext';
 import { apiFetch } from '@/lib/api';
-import { useOfflineQueue } from '@/lib/offlineQueue';
+import { isRetryableStatus, useOfflineQueue } from '@/lib/offlineQueue';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import type { VehicleItem } from '@/features/fleet/VehicleRegistryTable';
 
 export interface AssignedTrip {
@@ -64,6 +65,7 @@ export function DriverQuickLogPage() {
   const [odometerInput, setOdometerInput] = useState<number>(0);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [showQueueDrawer, setShowQueueDrawer] = useState<boolean>(false);
+  const [confirmClearQueue, setConfirmClearQueue] = useState<boolean>(false);
   const [recentLogs, setRecentLogs] = useState<
     Array<{ id: string; plateNumber: string; km: number; time: string; offline: boolean }>
   >([]);
@@ -85,15 +87,14 @@ export function DriverQuickLogPage() {
         const vData: VehicleItem[] = await vRes.json();
         setVehicles(vData);
 
-        // Auto-select vehicle assigned to this driver or first active vehicle
-        if (vData.length > 0) {
-          const myVehicle = vData.find(
-            (v) =>
-              currentUser?.name &&
-              v.assignedDriver &&
-              v.assignedDriver.toLowerCase().includes(currentUser.name.toLowerCase()),
-          );
-          const initial = myVehicle ?? vData[0];
+        // Pre-select only a vehicle we are sure about: the one assigned to this
+        // driver by exact name, or the only vehicle listed. Never guess.
+        const myName = currentUser?.name?.trim().toLowerCase();
+        const mine = myName
+          ? vData.filter((v) => v.assignedDriver?.trim().toLowerCase() === myName)
+          : [];
+        const initial = mine.length === 1 ? mine[0] : vData.length === 1 ? vData[0] : null;
+        if (initial) {
           setSelectedVehicleId(initial.id);
           setOdometerInput(initial.currentKm);
         }
@@ -208,10 +209,11 @@ export function DriverQuickLogPage() {
     }
 
     if (odometerInput < selectedVehicle.currentKm) {
-      const confirmed = window.confirm(
-        `Warning: Entered reading (${odometerInput.toLocaleString()} KM) is lower than current record (${selectedVehicle.currentKm.toLocaleString()} KM).\nAre you sure you want to log an odometer rollback/correction?`,
+      // The server refuses readings below the current odometer; corrections go through fleet admin.
+      toastError(
+        `The reading (${odometerInput.toLocaleString()} KM) is lower than the current odometer (${selectedVehicle.currentKm.toLocaleString()} KM). Check the number; if the recorded odometer is wrong, ask fleet admin to correct it.`,
       );
-      if (!confirmed) return;
+      return;
     }
 
     setIsSubmitting(true);
@@ -237,7 +239,13 @@ export function DriverQuickLogPage() {
 
         if (!res.ok) {
           const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.error || 'Server error saving mileage');
+          const message = errData.message || errData.error || `Server error (${res.status})`;
+          if (!isRetryableStatus(res.status)) {
+            // Refused, not a connectivity problem: queueing would retry it forever.
+            toastError(`Reading not saved: ${message}`);
+            return;
+          }
+          throw new Error(message);
         }
 
         const updated: VehicleItem = await res.json();
@@ -248,8 +256,8 @@ export function DriverQuickLogPage() {
 
         setRecentLogs((prev) => [logEntry, ...prev.slice(0, 4)]);
         toastSuccess(`Odometer updated to ${odometerInput.toLocaleString()} KM (Live Synced).`);
-      } catch (err: unknown) {
-        // Enqueue offline if server returned network failure
+      } catch {
+        // Unreachable or temporary server error: keep the reading and retry later.
         enqueueOdometer(selectedVehicle.id, odometerInput, selectedVehicle.plateNumber);
         logEntry.offline = true;
         setRecentLogs((prev) => [logEntry, ...prev.slice(0, 4)]);
@@ -258,7 +266,7 @@ export function DriverQuickLogPage() {
           prev.map((v) => (v.id === selectedVehicle.id ? { ...v, currentKm: odometerInput } : v)),
         );
         toastWarning(
-          `Network issue: Reading queued locally (${odometerInput.toLocaleString()} KM). Will auto-sync when online.`,
+          `Couldn't reach the server. Reading queued on this device (${odometerInput.toLocaleString()} KM) and will sync automatically.`,
         );
       } finally {
         setIsSubmitting(false);
@@ -287,6 +295,13 @@ export function DriverQuickLogPage() {
       return;
     }
 
+    if (selectedVehicle && tripEndingKm < selectedVehicle.currentKm) {
+      toastError(
+        `Ending KM (${tripEndingKm.toLocaleString()}) can't be lower than the vehicle's current odometer (${selectedVehicle.currentKm.toLocaleString()} KM).`,
+      );
+      return;
+    }
+
     setIsSubmitting(true);
 
     if (isOnline) {
@@ -304,8 +319,15 @@ export function DriverQuickLogPage() {
         );
 
         if (!res.ok) {
-          const err = await res.json().catch(() => ({}));
-          throw new Error(err.error || 'Failed to complete trip');
+          const errData = await res.json().catch(() => ({}));
+          const message = errData.message || errData.error || `Server error (${res.status})`;
+          if (!isRetryableStatus(res.status)) {
+            // Refused: keep the dialog open so the reading can be corrected.
+            toastError(`Trip not completed: ${message}`);
+            setIsSubmitting(false);
+            return;
+          }
+          throw new Error(message);
         }
 
         // Update local trips
@@ -316,8 +338,8 @@ export function DriverQuickLogPage() {
           );
         }
         toastSuccess(`Trip ${tripToComplete.requestNumber} completed and ending KM logged.`);
-      } catch (err: unknown) {
-        // Enqueue offline
+      } catch {
+        // Unreachable or temporary server error: queue and retry later.
         enqueueCompleteTrip(
           tripToComplete.id,
           tripEndingKm,
@@ -326,7 +348,7 @@ export function DriverQuickLogPage() {
         );
         setTrips((prev) => prev.filter((t) => t.id !== tripToComplete.id));
         toastWarning(
-          `Offline: Trip completion for ${tripToComplete.requestNumber} saved to queue.`,
+          `Couldn't reach the server. Trip completion for ${tripToComplete.requestNumber} queued and will sync automatically.`,
         );
       } finally {
         setIsSubmitting(false);
@@ -350,16 +372,19 @@ export function DriverQuickLogPage() {
   // Manual trigger sync with feedback
   const handleManualSync = async () => {
     const res = await triggerSync();
-    if (res) {
-      if (res.synced > 0) {
-        toastSuccess(`Successfully synced ${res.synced} offline action(s)!`);
-        void loadDriverData();
-      } else if (res.failed > 0) {
-        toastError(`Sync completed with ${res.failed} error(s). Check connection.`);
-      } else {
-        toastSuccess('Queue is already up to date.');
-      }
+    if (!res) return;
+    if (res.synced > 0) void loadDriverData();
+    if (res.rejected > 0) {
+      toastError(
+        `${res.rejected} queued item(s) were refused by the server. Open the queue to review them.`,
+      );
+    } else if (res.failed > 0) {
+      toastWarning(
+        `${res.failed} item(s) still waiting: the server couldn't be reached. They will retry automatically.`,
+      );
     }
+    if (res.synced > 0) toastSuccess(`Synced ${res.synced} queued item(s).`);
+    else if (res.total === 0) toastSuccess('Nothing left to sync.');
   };
 
   return (
@@ -948,8 +973,17 @@ export function DriverQuickLogPage() {
                       <p className="text-[10px] text-muted-foreground mt-0.5">
                         Recorded at {new Date(item.timestamp).toLocaleTimeString()}
                       </p>
-                      {item.error && (
-                        <p className="text-[10px] text-destructive mt-0.5">{item.error}</p>
+                      {item.rejected ? (
+                        <p className="text-[10px] text-destructive mt-0.5">
+                          Refused by the server: {item.error}. It won't be retried — remove it and
+                          log the correct reading.
+                        </p>
+                      ) : (
+                        item.error && (
+                          <p className="text-[10px] text-muted-foreground mt-0.5">
+                            Waiting to retry: {item.error}
+                          </p>
+                        )
                       )}
                     </div>
                     <Button
@@ -973,7 +1007,7 @@ export function DriverQuickLogPage() {
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={clearQueue}
+                onClick={() => setConfirmClearQueue(true)}
                 disabled={queue.length === 0}
                 className="text-xs text-destructive hover:bg-destructive/10"
               >
@@ -1004,6 +1038,18 @@ export function DriverQuickLogPage() {
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={confirmClearQueue}
+        onOpenChange={setConfirmClearQueue}
+        title="Discard all queued items?"
+        description={`${queue.length} reading(s) and trip completion(s) saved on this device have not reached the server. Discarding them cannot be undone.`}
+        confirmText="Discard all"
+        onConfirm={() => {
+          clearQueue();
+          setConfirmClearQueue(false);
+        }}
+      />
     </div>
   );
 }

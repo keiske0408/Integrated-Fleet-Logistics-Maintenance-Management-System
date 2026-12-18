@@ -10,6 +10,8 @@ export interface OdometerMutation {
   timestamp: string;
   synced?: boolean;
   error?: string;
+  /** The server refused it (4xx): it will not be retried; the driver must re-enter or discard it. */
+  rejected?: boolean;
 }
 
 export interface CompleteTripMutation {
@@ -22,6 +24,8 @@ export interface CompleteTripMutation {
   timestamp: string;
   synced?: boolean;
   error?: string;
+  /** The server refused it (4xx): it will not be retried; the driver must re-enter or discard it. */
+  rejected?: boolean;
 }
 
 export type OfflineMutation = OdometerMutation | CompleteTripMutation;
@@ -29,8 +33,25 @@ export type OfflineMutation = OdometerMutation | CompleteTripMutation;
 export interface OfflineSyncResult {
   total: number;
   synced: number;
+  /** Still queued: the server was unreachable or had a temporary error. */
   failed: number;
+  /** Refused by the server; kept for the driver to review, never retried. */
+  rejected: number;
   errors: Array<{ id: string; error: string }>;
+}
+
+/** Statuses worth retrying later; any other 4xx means the server refused the data itself. */
+export function isRetryableStatus(status: number): boolean {
+  return status >= 500 || status === 408 || status === 429;
+}
+
+class SyncHttpError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
 }
 
 const STORAGE_KEY = 'hulma_fleet_offline_queue_v1';
@@ -127,69 +148,91 @@ export function clearOfflineQueue(): void {
   saveOfflineQueue([]);
 }
 
-export async function syncOfflineQueue(
-  fetcher: typeof apiFetch = apiFetch,
-): Promise<OfflineSyncResult> {
-  const queue = getOfflineQueue();
-  if (queue.length === 0) {
-    return { total: 0, synced: 0, failed: 0, errors: [] };
+function mutationRequest(mutation: OfflineMutation): { path: string; body: unknown } {
+  if (mutation.type === 'UPDATE_ODOMETER') {
+    return {
+      path: `/api/vehicles/${encodeURIComponent(mutation.vehicleId)}/mileage`,
+      body: { endingKm: mutation.endingKm },
+    };
   }
+  return {
+    path: `/api/tsrf/${encodeURIComponent(mutation.tsrfId)}/complete-trip`,
+    body: { endingKm: mutation.endingKm, assignedVehicleId: mutation.assignedVehicleId },
+  };
+}
 
-  let synced = 0;
-  let failed = 0;
-  const errors: Array<{ id: string; error: string }> = [];
-  const remaining: OfflineMutation[] = [];
+let activeSync: Promise<OfflineSyncResult> | null = null;
 
-  for (const mutation of queue) {
+/**
+ * Sends queued mutations in order. Only items sent in this run are removed or
+ * updated afterwards, so anything queued while the sync was running is kept.
+ * Concurrent calls share the run already in progress.
+ */
+export function syncOfflineQueue(fetcher: typeof apiFetch = apiFetch): Promise<OfflineSyncResult> {
+  if (!activeSync) {
+    activeSync = runSync(fetcher).finally(() => {
+      activeSync = null;
+    });
+  }
+  return activeSync;
+}
+
+async function runSync(fetcher: typeof apiFetch): Promise<OfflineSyncResult> {
+  const pending = getOfflineQueue().filter((mutation) => !mutation.rejected);
+  const result: OfflineSyncResult = {
+    total: pending.length,
+    synced: 0,
+    failed: 0,
+    rejected: 0,
+    errors: [],
+  };
+  if (pending.length === 0) return result;
+
+  const syncedIds = new Set<string>();
+  const updates = new Map<string, Partial<OfflineMutation>>();
+
+  for (const mutation of pending) {
+    const { path, body } = mutationRequest(mutation);
     try {
-      if (mutation.type === 'UPDATE_ODOMETER') {
-        const res = await fetcher(
-          `/api/vehicles/${encodeURIComponent(mutation.vehicleId)}/mileage`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ endingKm: mutation.endingKm }),
-          },
+      const res = await fetcher(path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new SyncHttpError(
+          errData.message || errData.error || `HTTP ${res.status}`,
+          res.status,
         );
-        if (!res.ok) {
-          const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.error || `HTTP ${res.status}`);
-        }
-        synced++;
-      } else if (mutation.type === 'COMPLETE_TRIP') {
-        const res = await fetcher(
-          `/api/tsrf/${encodeURIComponent(mutation.tsrfId)}/complete-trip`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              endingKm: mutation.endingKm,
-              assignedVehicleId: mutation.assignedVehicleId,
-            }),
-          },
-        );
-        if (!res.ok) {
-          const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.error || `HTTP ${res.status}`);
-        }
-        synced++;
       }
+      result.synced++;
+      syncedIds.add(mutation.id);
     } catch (err: unknown) {
-      failed++;
-      const errorMessage = (err as Error).message || 'Network sync failed';
-      errors.push({ id: mutation.id, error: errorMessage });
-      remaining.push({ ...mutation, error: errorMessage });
+      const refused = err instanceof SyncHttpError && !isRetryableStatus(err.status);
+      const message =
+        err instanceof SyncHttpError
+          ? err.message
+          : 'Could not reach the server; will retry when online.';
+      if (refused) result.rejected++;
+      else result.failed++;
+      result.errors.push({ id: mutation.id, error: message });
+      updates.set(mutation.id, { error: message, rejected: refused || undefined });
     }
   }
 
-  saveOfflineQueue(remaining);
+  // Re-read: the driver may have queued or removed items while requests were in flight.
+  const latest = getOfflineQueue();
+  saveOfflineQueue(
+    latest
+      .filter((mutation) => !syncedIds.has(mutation.id))
+      .map((mutation) => {
+        const update = updates.get(mutation.id);
+        return update ? ({ ...mutation, ...update } as OfflineMutation) : mutation;
+      }),
+  );
 
-  return {
-    total: queue.length,
-    synced,
-    failed,
-    errors,
-  };
+  return result;
 }
 
 export function subscribeToOfflineQueue(callback: (queue: OfflineMutation[]) => void): () => void {
@@ -209,6 +252,17 @@ export function useOfflineQueue() {
   const [queue, setQueue] = useState<OfflineMutation[]>(() => getOfflineQueue());
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [lastSyncResult, setLastSyncResult] = useState<OfflineSyncResult | null>(null);
+
+  const triggerSync = useCallback(async () => {
+    setIsSyncing(true);
+    try {
+      const result = await syncOfflineQueue();
+      setLastSyncResult(result);
+      return result;
+    } finally {
+      setIsSyncing(false);
+    }
+  }, []);
 
   useEffect(() => {
     const handleOnline = () => {
@@ -230,19 +284,7 @@ export function useOfflineQueue() {
       window.removeEventListener('offline', handleOffline);
       unsubscribe();
     };
-  }, []);
-
-  const triggerSync = useCallback(async () => {
-    if (isSyncing) return;
-    setIsSyncing(true);
-    try {
-      const result = await syncOfflineQueue();
-      setLastSyncResult(result);
-      return result;
-    } finally {
-      setIsSyncing(false);
-    }
-  }, [isSyncing]);
+  }, [triggerSync]);
 
   const enqueueOdometer = useCallback(
     (vehicleId: string, endingKm: number, plateNumber?: string) => {

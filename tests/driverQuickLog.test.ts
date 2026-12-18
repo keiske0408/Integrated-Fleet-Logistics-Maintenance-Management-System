@@ -161,4 +161,65 @@ describe('TICKET-112: Driver Mobile Quick-Log & Offline Queue', () => {
     expect(queue.length).toBe(1);
     expect(queue[0].error).toContain('Database unavailable');
   });
+
+  it('marks a refused (4xx) mutation as rejected and never retries it', async () => {
+    enqueueOfflineMutation({ type: 'UPDATE_ODOMETER', vehicleId: 'veh-low', endingKm: 100 });
+
+    const refuse = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 400,
+      json: async () => ({ error: 'Ending KM (100) cannot be less than current odometer reading' }),
+    } as Response);
+
+    const first = await syncOfflineQueue(refuse as unknown as typeof fetch);
+    expect(first.rejected).toBe(1);
+    expect(first.failed).toBe(0);
+    const [item] = getOfflineQueue();
+    expect(item.rejected).toBe(true);
+    expect(item.error).toContain('cannot be less');
+
+    const second = await syncOfflineQueue(refuse as unknown as typeof fetch);
+    expect(second.total).toBe(0);
+    expect(refuse).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps items queued while a sync is in flight', async () => {
+    enqueueOfflineMutation({ type: 'UPDATE_ODOMETER', vehicleId: 'veh-a', endingKm: 1000 });
+
+    let release: () => void = () => undefined;
+    const slow = vi.fn().mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve({ ok: true, status: 200, json: async () => ({}) } as Response);
+        }),
+    );
+
+    const running = syncOfflineQueue(slow as unknown as typeof fetch);
+    await Promise.resolve();
+    const late = enqueueOfflineMutation({
+      type: 'COMPLETE_TRIP',
+      tsrfId: 'tsrf-late',
+      endingKm: 1200,
+    });
+    release();
+    const result = await running;
+
+    expect(result.synced).toBe(1);
+    const queue = getOfflineQueue();
+    expect(queue.map((m) => m.id)).toEqual([late.id]);
+  });
+
+  it('shares one run between concurrent sync calls', async () => {
+    enqueueOfflineMutation({ type: 'UPDATE_ODOMETER', vehicleId: 'veh-b', endingKm: 2000 });
+    const ok = vi
+      .fn()
+      .mockResolvedValue({ ok: true, status: 200, json: async () => ({}) } as Response);
+
+    const [a, b] = await Promise.all([
+      syncOfflineQueue(ok as unknown as typeof fetch),
+      syncOfflineQueue(ok as unknown as typeof fetch),
+    ]);
+    expect(a).toBe(b);
+    expect(ok).toHaveBeenCalledTimes(1);
+  });
 });
