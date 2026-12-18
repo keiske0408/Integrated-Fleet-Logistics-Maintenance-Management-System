@@ -10,3 +10,7 @@ interface ImportMetaEnv {
 interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
+
+// Fontsource packages are CSS-only; importing one registers its @font-face rules.
+declare module '@fontsource-variable/*';
+declare module '@fontsource/*';

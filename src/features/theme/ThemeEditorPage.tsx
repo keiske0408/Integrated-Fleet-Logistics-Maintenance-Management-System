@@ -1,9 +1,12 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useTheme } from './ThemeContext';
 import { useAuth } from '@/features/auth/AuthContext';
 import { apiFetch } from '@/lib/api';
 import { safeStorage } from '@/lib/storage';
+import { applyThemeFont, loadThemeFont, THEME_FONTS, themeFontStack } from '@/lib/fonts';
 import { Button } from '@/components/ui/button';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { AA_TEXT_CONTRAST, findContrastIssues, formatRatio } from './contrast';
 import { useToast } from '@/components/ui/toast';
 import {
   RotateCcw,
@@ -20,6 +23,7 @@ import {
   Database,
   Loader2,
   Info,
+  AlertTriangle,
 } from 'lucide-react';
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
@@ -70,7 +74,7 @@ const DEFAULT_DARK: ThemeVars = {
   primaryForeground: { h: 222, s: 47, l: 11 },
   secondary: { h: 217, s: 33, l: 17 },
   muted: { h: 217, s: 28, l: 16 },
-  mutedForeground: { h: 215, s: 20, l: 55 },
+  mutedForeground: { h: 215, s: 20, l: 58 },
   border: { h: 217, s: 24, l: 20 },
   accent: { h: 217, s: 28, l: 16 },
   radius: 8,
@@ -86,7 +90,7 @@ const DEFAULT_LIGHT: ThemeVars = {
   primaryForeground: { h: 210, s: 40, l: 98 },
   secondary: { h: 215, s: 28, l: 93 },
   muted: { h: 215, s: 25, l: 93 },
-  mutedForeground: { h: 215, s: 20, l: 46 },
+  mutedForeground: { h: 215, s: 20, l: 43 },
   border: { h: 216, s: 20, l: 88 },
   accent: { h: 215, s: 25, l: 93 },
   radius: 8,
@@ -153,32 +157,6 @@ const PRESETS: Preset[] = [
   },
 ];
 
-const FONTS = [
-  'Inter',
-  'Outfit',
-  'Plus Jakarta Sans',
-  'DM Sans',
-  'Geist',
-  'Roboto',
-  'Poppins',
-  'Nunito',
-];
-
-const FONT_IMPORTS: Record<string, string> = {
-  Inter: 'https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap',
-  Outfit:
-    'https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&display=swap',
-  'Plus Jakarta Sans':
-    'https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&display=swap',
-  'DM Sans':
-    'https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600;700&display=swap',
-  Geist: 'https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700&display=swap',
-  Roboto: 'https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500;700&display=swap',
-  Poppins: 'https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap',
-  Nunito:
-    'https://fonts.googleapis.com/css2?family=Nunito:wght@300;400;500;600;700;800&display=swap',
-};
-
 // ─── Apply theme to DOM ────────────────────────────────────────────────────────
 
 function hsl({ h, s, l }: HSLColor) {
@@ -186,7 +164,6 @@ function hsl({ h, s, l }: HSLColor) {
 }
 
 function applyThemeVars(vars: ThemeVars, mode: 'dark' | 'light') {
-  const root = document.documentElement;
   const isDark = mode === 'dark';
 
   // Inject <style> element
@@ -217,21 +194,7 @@ function applyThemeVars(vars: ThemeVars, mode: 'dark' | 'light') {
     }
   `;
 
-  // Font
-  root.style.setProperty('--font-sans', vars.fontSans);
-  document.body.style.fontFamily = `'${vars.fontSans}', sans-serif`;
-  // Load font if needed
-  const fontUrl = FONT_IMPORTS[vars.fontSans];
-  if (fontUrl) {
-    const linkId = `fleet-font-${vars.fontSans.replace(/\s+/g, '-')}`;
-    if (!document.getElementById(linkId)) {
-      const link = document.createElement('link');
-      link.id = linkId;
-      link.rel = 'stylesheet';
-      link.href = fontUrl;
-      document.head.appendChild(link);
-    }
-  }
+  applyThemeFont(vars.fontSans);
 }
 
 // ─── Color Slider ──────────────────────────────────────────────────────────────
@@ -415,6 +378,11 @@ export function ThemeEditorPage() {
   const [editMode, setEditMode] = useState<'dark' | 'light'>(currentThemeMode);
   const [section, setSection] = useState<Section>('presets');
 
+  // The font picker previews every font, so fetch them all once it is opened.
+  useEffect(() => {
+    if (section === 'typography') THEME_FONTS.forEach((font) => void loadThemeFont(font));
+  }, [section]);
+
   // Synchronize editMode when theme changes from sidebar or elsewhere
   useEffect(() => {
     setEditMode(currentThemeMode);
@@ -506,7 +474,26 @@ export function ThemeEditorPage() {
     }
   };
 
+  const contrastIssues = useMemo(
+    () => ({
+      dark: findContrastIssues(themeState.dark),
+      light: findContrastIssues(themeState.light),
+    }),
+    [themeState],
+  );
+  const contrastIssueCount = contrastIssues.dark.length + contrastIssues.light.length;
+  const [confirmLowContrast, setConfirmLowContrast] = useState(false);
+
+  const requestSave = () => {
+    if (isAdmin && contrastIssueCount > 0) {
+      setConfirmLowContrast(true);
+      return;
+    }
+    void handleSave();
+  };
+
   const handleSave = async () => {
+    setConfirmLowContrast(false);
     if (!isAdmin) {
       toastError(
         'Permission denied: Only administrators can publish organization themes to the database.',
@@ -653,7 +640,7 @@ export function ThemeEditorPage() {
           </Button>
 
           <Button
-            onClick={handleSave}
+            onClick={requestSave}
             disabled={isSaving || isResetting}
             className="gap-2 shadow-sm"
           >
@@ -752,6 +739,34 @@ export function ThemeEditorPage() {
             </div>
           </div>
 
+          {contrastIssueCount > 0 && (
+            <div
+              role="status"
+              className="rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm text-foreground"
+            >
+              <p className="flex items-center gap-2 font-semibold">
+                <AlertTriangle className="h-4 w-4 text-warning shrink-0" aria-hidden="true" />
+                Some text may be hard to read
+              </p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Text needs a contrast ratio of at least {AA_TEXT_CONTRAST}:1 against its surface
+                (WCAG AA). Adjust these colours under Colors:
+              </p>
+              <ul className="mt-2 space-y-1 text-xs">
+                {(['dark', 'light'] as const).flatMap((mode) =>
+                  contrastIssues[mode].map((issue) => (
+                    <li key={`${mode}-${issue.label}`} className="flex justify-between gap-3">
+                      <span>
+                        <span className="capitalize">{mode} mode</span>: {issue.label}
+                      </span>
+                      <span className="font-mono font-semibold">{formatRatio(issue.ratio)}</span>
+                    </li>
+                  )),
+                )}
+              </ul>
+            </div>
+          )}
+
           {/* ── Presets Section ── */}
           {section === 'presets' && (
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -847,7 +862,7 @@ export function ThemeEditorPage() {
                 Select a font to apply across the entire app.
               </p>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                {FONTS.map((font) => {
+                {THEME_FONTS.map((font) => {
                   const isActive = vars.fontSans === font;
                   return (
                     <button
@@ -862,7 +877,7 @@ export function ThemeEditorPage() {
                       {isActive && <Check className="h-3 w-3 text-primary mb-1" />}
                       <p
                         className="text-base font-semibold text-foreground"
-                        style={{ fontFamily: font }}
+                        style={{ fontFamily: themeFontStack(font) }}
                       >
                         Aa
                       </p>
@@ -875,7 +890,7 @@ export function ThemeEditorPage() {
               {/* Font preview */}
               <div
                 className="bg-card border border-border rounded-xl p-5 space-y-2"
-                style={{ fontFamily: vars.fontSans }}
+                style={{ fontFamily: themeFontStack(vars.fontSans) }}
               >
                 <p className="text-sm text-muted-foreground">Live Preview — {vars.fontSans}</p>
                 <h2 className="text-2xl font-bold text-foreground">Hulma Fleet Management</h2>
@@ -966,7 +981,7 @@ export function ThemeEditorPage() {
               background: `hsl(${vars.background.h}, ${vars.background.s}%, ${vars.background.l}%)`,
               color: `hsl(${vars.foreground.h}, ${vars.foreground.s}%, ${vars.foreground.l}%)`,
               borderRadius: `${vars.radius}px`,
-              fontFamily: vars.fontSans,
+              fontFamily: themeFontStack(vars.fontSans),
             }}
           >
             {/* Mini sidebar + content */}
@@ -1135,6 +1150,18 @@ export function ThemeEditorPage() {
           </div>
         </div>
       </div>
+
+      <ConfirmDialog
+        open={confirmLowContrast}
+        onOpenChange={setConfirmLowContrast}
+        onConfirm={handleSave}
+        variant="warning"
+        title="Publish a theme with low-contrast text?"
+        description={`${contrastIssueCount} text colour ${contrastIssueCount === 1 ? 'pair is' : 'pairs are'} below ${AA_TEXT_CONTRAST}:1, so some users may struggle to read them. The list is shown above the editor.`}
+        confirmText="Publish anyway"
+        cancelText="Keep editing"
+        isLoading={isSaving}
+      />
 
       {/* (toast rendered globally) */}
     </div>

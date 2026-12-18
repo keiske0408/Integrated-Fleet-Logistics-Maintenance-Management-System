@@ -59,7 +59,7 @@ src/
 │   │
 │   └── theme/            # Theme Engine & Customizer
 │       ├── ThemeContext.tsx         # Dark/Light mode toggle, persistent custom CSS vars
-│       ├── ThemeEditorPage.tsx      # HSL color sliders, 8 presets, Google Fonts, radius
+│       ├── ThemeEditorPage.tsx      # HSL color sliders, 8 presets, self-hosted fonts (lib/fonts.ts), contrast check, radius
 │       └── index.ts
 │
 ├── lib/                  # Shared utility libraries

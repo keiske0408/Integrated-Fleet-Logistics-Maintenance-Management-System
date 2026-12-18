@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useMemo, useState, useCallback } from 'react';
 import { safeStorage } from '@/lib/storage';
+import { applyThemeFont } from '@/lib/fonts';
 import { apiFetch } from '@/lib/api';
 
 export type Theme = 'light' | 'dark';
@@ -49,7 +50,7 @@ export const DEFAULT_DARK_VARS: ThemeVars = {
   primaryForeground: { h: 222, s: 47, l: 11 },
   secondary: { h: 217, s: 33, l: 17 },
   muted: { h: 217, s: 28, l: 16 },
-  mutedForeground: { h: 215, s: 20, l: 55 },
+  mutedForeground: { h: 215, s: 20, l: 58 },
   border: { h: 217, s: 24, l: 20 },
   accent: { h: 217, s: 28, l: 16 },
   radius: 8,
@@ -65,7 +66,7 @@ export const DEFAULT_LIGHT_VARS: ThemeVars = {
   primaryForeground: { h: 210, s: 40, l: 98 },
   secondary: { h: 215, s: 28, l: 93 },
   muted: { h: 215, s: 25, l: 93 },
-  mutedForeground: { h: 215, s: 20, l: 46 },
+  mutedForeground: { h: 215, s: 20, l: 43 },
   border: { h: 216, s: 20, l: 88 },
   accent: { h: 215, s: 25, l: 93 },
   radius: 8,
@@ -100,8 +101,7 @@ export function applyThemeVariables(vars: Partial<ThemeVars>, mode: 'dark' | 'li
     }
   `;
   if (vars.fontSans) {
-    document.documentElement.style.setProperty('--font-sans', vars.fontSans);
-    document.body.style.fontFamily = `'${vars.fontSans}', sans-serif`;
+    applyThemeFont(vars.fontSans);
   }
 }
 

@@ -57,8 +57,9 @@ module.exports = {
         sm: 'calc(var(--radius) - 4px)',
       },
       fontFamily: {
-        sans: ['Inter', 'sans-serif'],
-        mono: ['JetBrains Mono', 'monospace'],
+        // Self-hosted through Fontsource (see src/main.tsx and src/lib/fonts.ts).
+        sans: ['Inter Variable', 'ui-sans-serif', 'system-ui', 'Segoe UI', 'sans-serif'],
+        mono: ['JetBrains Mono Variable', 'ui-monospace', 'Consolas', 'monospace'],
       },
     },
   },
