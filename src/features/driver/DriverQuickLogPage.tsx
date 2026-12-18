@@ -858,10 +858,17 @@ export function DriverQuickLogPage() {
       {/* ─── Complete Trip Dialog ─── */}
       {tripToComplete && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-fade-in">
-          <div className="w-full max-w-md rounded-2xl border border-border bg-card p-5 shadow-2xl space-y-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="complete-trip-title"
+            className="w-full max-w-md rounded-2xl border border-border bg-card p-5 shadow-2xl space-y-4"
+          >
             <div className="flex items-center justify-between border-b border-border pb-3">
               <div>
-                <h3 className="font-bold text-base text-foreground">Complete Trip</h3>
+                <h3 id="complete-trip-title" className="font-bold text-base text-foreground">
+                  Complete Trip
+                </h3>
                 <p className="text-xs text-muted-foreground">{tripToComplete.requestNumber}</p>
               </div>
               <Button
@@ -925,11 +932,18 @@ export function DriverQuickLogPage() {
       {/* ─── Offline Queue Modal / Drawer ─── */}
       {showQueueDrawer && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-fade-in">
-          <div className="w-full max-w-lg rounded-2xl border border-border bg-card p-5 shadow-2xl space-y-4 max-h-[85vh] flex flex-col">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="offline-queue-title"
+            className="w-full max-w-lg rounded-2xl border border-border bg-card p-5 shadow-2xl space-y-4 max-h-[85vh] flex flex-col"
+          >
             <div className="flex items-center justify-between border-b border-border pb-3 shrink-0">
               <div className="flex items-center gap-2">
                 <RefreshCw className={`h-4 w-4 ${isSyncing ? 'animate-spin text-primary' : ''}`} />
-                <h3 className="font-bold text-base text-foreground">Offline Sync Queue</h3>
+                <h3 id="offline-queue-title" className="font-bold text-base text-foreground">
+                  Offline Sync Queue
+                </h3>
                 <Badge variant="secondary" className="text-xs">
                   {queue.length} items
                 </Badge>

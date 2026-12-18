@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { Trash2, Lock, Info, CheckCircle2, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { Dialog } from './dialog';
+import { Dialog, DialogTitle } from './dialog';
 import { Button } from './button';
 
 export type ConfirmVariant = 'destructive' | 'warning' | 'info' | 'primary' | 'success';
@@ -117,9 +117,9 @@ export function ConfirmDialog({
           </div>
           <div className="space-y-1 min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
-              <h3 className="text-base sm:text-lg font-bold text-foreground leading-snug break-words">
+              <DialogTitle className="text-base sm:text-lg font-bold text-foreground leading-snug break-words">
                 {title}
-              </h3>
+              </DialogTitle>
               {badge}
             </div>
             {description && (
