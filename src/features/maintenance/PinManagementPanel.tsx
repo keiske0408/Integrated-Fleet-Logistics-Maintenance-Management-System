@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { downloadCsv } from '@/lib/csv';
 import {
   ArrowLeft,
   ArrowRight,
@@ -645,14 +646,10 @@ export function PinManagementPanel({
 
   const exportPinBoqCsv = () => {
     if (!selectedPin) return;
-    const csv = serializePinBudgetCsv(filteredBoqItems);
-    const blob = new Blob([csv], { type: 'text/csv' });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = `${selectedPin.pinNumber.replace(/[^a-z0-9_-]+/gi, '_')}_boq.csv`;
-    anchor.click();
-    URL.revokeObjectURL(url);
+    downloadCsv(
+      `${selectedPin.pinNumber.replace(/[^a-z0-9_-]+/gi, '_')}_boq.csv`,
+      serializePinBudgetCsv(filteredBoqItems),
+    );
     toastSuccess('Exported PIN budget items to CSV.');
   };
 

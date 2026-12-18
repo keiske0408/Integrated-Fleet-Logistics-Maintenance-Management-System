@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import { downloadCsv, toCsv } from '@/lib/csv';
 import {
   useActivityLog,
   MODULE_COLORS,
@@ -435,18 +436,22 @@ export function ActivityLogPage() {
       return;
     }
 
-    const header = 'Timestamp,Module,Action,Subject,User,Severity,Description';
-    const rows = listToExport.map(
-      (l) =>
-        `"${l.timestamp}","${l.module}","${l.action}","${(l.subject || '').replace(/"/g, '""')}","${(l.user || '').replace(/"/g, '""')}","${l.severity}","${(l.description || '').replace(/"/g, '""')}"`,
+    const csv = toCsv([
+      ['Timestamp', 'Module', 'Action', 'Subject', 'User', 'Severity', 'Description'],
+      ...listToExport.map((l) => [
+        l.timestamp,
+        l.module,
+        l.action,
+        l.subject || '',
+        l.user || '',
+        l.severity,
+        l.description || '',
+      ]),
+    ]);
+    downloadCsv(
+      `activity-log-${exportSelectedOnly ? 'selected-' : ''}${new Date().toISOString().split('T')[0]}.csv`,
+      csv,
     );
-    const blob = new Blob([[header, ...rows].join('\n')], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `activity-log-${exportSelectedOnly ? 'selected-' : ''}${new Date().toISOString().split('T')[0]}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
     toast.success(`Exported ${listToExport.length} activity log entries.`);
   };
 

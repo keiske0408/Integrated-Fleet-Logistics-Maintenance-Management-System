@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useRef } from 'react';
+import { downloadCsv } from '@/lib/csv';
 import { useLov } from '@/features/lov';
 import type {
   LovItem,
@@ -866,15 +867,10 @@ export function ReferenceDataPage() {
   // ── CSV Export ──────────────────────────────────────────────────────────
 
   const exportCSV = () => {
-    const blob = new Blob([serializeReferenceDataCsv(activeAttrs, filteredItems)], {
-      type: 'text/csv',
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${activeTabCode.toLowerCase()}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadCsv(
+      `${activeTabCode.toLowerCase()}.csv`,
+      serializeReferenceDataCsv(activeAttrs, filteredItems),
+    );
     showToast('Exported to CSV.');
   };
 
