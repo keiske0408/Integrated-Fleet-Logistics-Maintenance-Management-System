@@ -162,7 +162,7 @@ describe('dynamic form & workflow capabilities', () => {
     const workflow: FormWorkflow = {
       initialStage: 'draft',
       stages: [
-        { id: 'draft', label: 'Draft', statusCategory: 'draft', isInitial: true },
+        { id: 'draft', label: 'Draft', statusCategory: 'draft' },
         {
           id: 'ce',
           label: 'CE Approval',
@@ -170,23 +170,19 @@ describe('dynamic form & workflow capabilities', () => {
           approverScope: 'specific_user',
           assignedUserId: 'user-ce-1',
         },
-        { id: 'approved', label: 'Approved', statusCategory: 'approved', isTerminal: true },
+        { id: 'approved', label: 'Approved', statusCategory: 'approved' },
       ],
       transitions: [
         {
-          id: 'to-ce',
           from: 'draft',
           to: 'ce',
-          label: 'Send to CE',
           roles: ['department_requester'],
           notifyByEmail: true,
-          notifyTargets: ['stage_assignees', 'requester'],
+          notifyTargets: ['target_stage_roles', 'requestor'],
         },
         {
-          id: 'ce-approve',
           from: 'ce',
           to: 'approved',
-          label: 'Approve',
           roles: ['executive_approver'],
         },
       ],

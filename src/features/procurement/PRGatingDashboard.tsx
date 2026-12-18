@@ -59,7 +59,8 @@ interface PRGatingDashboardProps {
     workOrderId: string,
     status: 'in_maintenance' | 'work_completed' | 'vehicle_operational',
   ) => void;
-  onCreatePr: (department: string, purpose: string, amount: number) => void;
+  /** Resolves true once the server has created the PR. */
+  onCreatePr: (department: string, purpose: string, amount: number) => Promise<boolean>;
 }
 
 type FulfillmentStep = 'in_maintenance' | 'work_completed' | 'vehicle_operational';
@@ -251,12 +252,21 @@ export function PRGatingDashboard({
     return filteredWorkOrders.slice(startIndex, startIndex + woPageSize);
   }, [filteredWorkOrders, woCurrentPage, woPageSize]);
 
-  const handleCreatePrSubmit = (e: React.FormEvent) => {
+  const [creatingPr, setCreatingPr] = useState(false);
+
+  const handleCreatePrSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newPrPurpose) return;
-    onCreatePr(newPrDept, newPrPurpose, newPrAmount);
-    setNewPrPurpose('');
-    setShowCreatePr(false);
+    if (!newPrPurpose || creatingPr) return;
+    setCreatingPr(true);
+    try {
+      // Keep the form filled in if the server rejects it, so nothing is retyped.
+      if (await onCreatePr(newPrDept, newPrPurpose, newPrAmount)) {
+        setNewPrPurpose('');
+        setShowCreatePr(false);
+      }
+    } finally {
+      setCreatingPr(false);
+    }
   };
 
   return (
@@ -311,8 +321,8 @@ export function PRGatingDashboard({
                 onChange={(e) => setNewPrAmount(parseInt(e.target.value, 10) || 0)}
                 className="bg-background font-mono"
               />
-              <Button type="submit" size="sm">
-                Submit for Finance Review
+              <Button type="submit" size="sm" disabled={creatingPr}>
+                {creatingPr ? 'Submitting…' : 'Submit for Finance Review'}
               </Button>
             </form>
           </CardContent>

@@ -33,7 +33,8 @@ export interface VehicleItem {
 
 interface VehicleRegistryTableProps {
   vehicles: VehicleItem[];
-  onLogMileage: (vehicleId: string, newKm: number) => void;
+  /** Resolves true once the server has saved the reading. */
+  onLogMileage: (vehicleId: string, newKm: number) => Promise<boolean>;
   onRequestRepair: (vehicle: VehicleItem) => void;
   onSchedulePms: (vehicle: VehicleItem) => void;
 }
@@ -148,9 +149,10 @@ export function VehicleRegistryTable({
     }
   };
 
-  const handleSaveMileage = () => {
-    if (selectedVehicleId && mileageInput) {
-      onLogMileage(selectedVehicleId, mileageInput);
+  const handleSaveMileage = async () => {
+    if (!selectedVehicleId || !mileageInput) return;
+    // Keep the editor open on failure so the reading can be corrected and resent.
+    if (await onLogMileage(selectedVehicleId, mileageInput)) {
       setSelectedVehicleId(null);
     }
   };

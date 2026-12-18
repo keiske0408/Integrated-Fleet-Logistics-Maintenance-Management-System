@@ -11,7 +11,9 @@ import type { PurchaseRequisitionItem, RepairWorkOrderItem } from '@/features/pr
 import type { TSRFFormData } from '@/features/logistics';
 import { ToastProvider, useToast } from '@/components/ui/toast';
 import { apiFetch, apiFetchAllPages } from '@/lib/api';
-// Live Docker hot reload active
+import { failureMessage, readApiError, sendJson } from '@/lib/apiWrite';
+import { Button } from '@/components/ui/button';
+import type { IncidentReportInput } from '@/features/fleet/IncidentReportModal';
 
 // ─── Lazy-loaded Route Components (code-splitting) ────────────────────────────
 
@@ -127,26 +129,70 @@ function RoleSyncBridge({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+// ─── Server write helpers ─────────────────────────────────────────────────────
+
+type LoadState = { status: 'loading' | 'ready' | 'error'; message?: string };
+
+function DataLoadNotice({
+  state,
+  what,
+  onRetry,
+}: {
+  state: LoadState;
+  what: string;
+  onRetry: () => void;
+}) {
+  if (state.status === 'loading') {
+    return (
+      <p role="status" className="text-sm text-muted-foreground">
+        Loading {what}…
+      </p>
+    );
+  }
+  if (state.status === 'error') {
+    return (
+      <div
+        role="alert"
+        className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+      >
+        <span>
+          Couldn't load {what}: {state.message} The list below may be incomplete.
+        </span>
+        <Button size="sm" variant="outline" onClick={onRetry}>
+          Retry
+        </Button>
+      </div>
+    );
+  }
+  return null;
+}
+
 // ─── Fleet Page ───────────────────────────────────────────────────────────────
 
 const FleetPage = React.memo(function FleetPage({
   vehicles,
+  loadState,
+  onRetryLoad,
   onLogMileage,
   onSchedulePms,
   onRequestRepair,
   incidentModalOpen,
   selectedIncidentVehicle,
+  reporterName,
   onIncidentClose,
   onIncidentSubmit,
 }: {
   vehicles: VehicleItem[];
-  onLogMileage: (id: string, km: number) => void;
+  loadState: LoadState;
+  onRetryLoad: () => void;
+  onLogMileage: (id: string, km: number) => Promise<boolean>;
   onSchedulePms: (v: VehicleItem) => void;
   onRequestRepair: (v: VehicleItem) => void;
   incidentModalOpen: boolean;
   selectedIncidentVehicle: VehicleItem | null;
+  reporterName: string;
   onIncidentClose: () => void;
-  onIncidentSubmit: (data: { reportedBy: string; reason: string }) => void;
+  onIncidentSubmit: (data: IncidentReportInput) => Promise<boolean>;
 }) {
   return (
     <div className="space-y-4 animate-fade-in">
@@ -156,6 +202,7 @@ const FleetPage = React.memo(function FleetPage({
           Track vehicles, log mileage, and manage PMS schedules.
         </p>
       </div>
+      <DataLoadNotice state={loadState} what="vehicles" onRetry={onRetryLoad} />
       <Suspense fallback={<RouteLoadingFallback />}>
         <VehicleRegistryTable
           vehicles={vehicles}
@@ -165,11 +212,11 @@ const FleetPage = React.memo(function FleetPage({
         />
         {selectedIncidentVehicle && (
           <IncidentReportModal
+            key={selectedIncidentVehicle.id}
             open={incidentModalOpen}
             onClose={onIncidentClose}
             vehiclePlate={selectedIncidentVehicle.plateNumber}
-            vehicleId={selectedIncidentVehicle.id}
-            repairWorkOrderId="wo-pending-incident"
+            reporterName={reporterName}
             onSubmit={onIncidentSubmit}
           />
         )}
@@ -183,6 +230,8 @@ const FleetPage = React.memo(function FleetPage({
 const ProcurementPage = React.memo(function ProcurementPage({
   prs,
   workOrders,
+  loadState,
+  onRetryLoad,
   onApprovePr,
   onUnlockWorkOrder,
   onUpdateFulfillment,
@@ -190,13 +239,15 @@ const ProcurementPage = React.memo(function ProcurementPage({
 }: {
   prs: PurchaseRequisitionItem[];
   workOrders: RepairWorkOrderItem[];
+  loadState: LoadState;
+  onRetryLoad: () => void;
   onApprovePr: (id: string) => void;
   onUnlockWorkOrder: (woId: string, prId: string) => void;
   onUpdateFulfillment: (
     woId: string,
     status: 'in_maintenance' | 'work_completed' | 'vehicle_operational',
   ) => void;
-  onCreatePr: (dept: string, purpose: string, amount: number) => void;
+  onCreatePr: (dept: string, purpose: string, amount: number) => Promise<boolean>;
 }) {
   return (
     <div className="space-y-4 animate-fade-in">
@@ -206,6 +257,11 @@ const ProcurementPage = React.memo(function ProcurementPage({
           Manage purchase requisitions and work order approvals.
         </p>
       </div>
+      <DataLoadNotice
+        state={loadState}
+        what="purchase requisitions and work orders"
+        onRetry={onRetryLoad}
+      />
       <Suspense fallback={<RouteLoadingFallback />}>
         <PRGatingDashboard
           prs={prs}
@@ -236,122 +292,79 @@ const TsrfPage = React.memo(function TsrfPage({
   );
 });
 
-// ─── Reports Page ─────────────────────────────────────────────────────────────
-
 // ─── Inner App ────────────────────────────────────────────────────────────────
 
 function InnerApp() {
-  const { isAuthenticated, isLoading, currentUser } = useAuth();
+  const { isAuthenticated, isLoading, currentUser, hasPermission } = useAuth();
   const { addLog } = useActivityLog();
-  const { success: toastSuccess, warning: toastWarning } = useToast();
+  const { success: toastSuccess, error: toastError } = useToast();
 
-  // ── Baseline fallback state for development/demo mode ──────────────────────
-  const [vehicles, setVehicles] = useState<VehicleItem[]>([
-    {
-      id: 'v-1',
-      plateNumber: 'ABC-1234',
-      model: 'Toyota HiAce Commuter Van',
-      vehicleType: 'commuter_van',
-      assignedDriver: 'Juan Dela Cruz',
-      currentKm: 4200,
-      lastPmsKm: 0,
-      pmsIntervalKm: 5000,
-      status: 'active',
-      computedPmsStatus: 'active',
-    },
-    {
-      id: 'v-2',
-      plateNumber: 'XYZ-9876',
-      model: 'Isuzu Elf 6W Forward Truck',
-      vehicleType: 'truck_6w',
-      assignedDriver: 'Roberto Santos',
-      currentKm: 5120,
-      lastPmsKm: 0,
-      pmsIntervalKm: 5000,
-      status: 'pms_due',
-      computedPmsStatus: 'pms_due',
-    },
-    {
-      id: 'v-3',
-      plateNumber: 'NCR-5566',
-      model: 'Hino 10-Wheeler Cargo Carrier',
-      vehicleType: 'truck_10w',
-      assignedDriver: 'Mario Reyes',
-      currentKm: 9800,
-      lastPmsKm: 5000,
-      pmsIntervalKm: 5000,
-      status: 'active',
-      computedPmsStatus: 'pms_approaching',
-    },
-  ]);
-  const [prs, setPrs] = useState<PurchaseRequisitionItem[]>([
-    {
-      id: 'pr-1',
-      prNumber: 'PR-2026-1042',
-      department: 'Fleet Operations',
-      amount: 18500,
-      status: 'pending',
-      purpose: 'Complete overhaul of braking pads and disc rotors for XYZ-9876',
-    },
-    {
-      id: 'pr-2',
-      prNumber: 'PR-2026-1011',
-      department: 'Logistics',
-      amount: 6200,
-      status: 'approved',
-      purpose: 'Engine oil change, air/fuel filter renewal for ABC-1234',
-      approvedBy: 'Finance Head',
-    },
-  ]);
-  const [workOrders, setWorkOrders] = useState<RepairWorkOrderItem[]>([
-    {
-      id: 'wo-1',
-      workOrderNumber: 'WO-2026-0041',
-      vehicleId: 'v-2',
-      vehiclePlate: 'XYZ-9876',
-      description: 'Severe brake squeal & overdue 5,000 km PMS skipped',
-      status: 'pending',
-      linkedPrId: 'pr-1',
-      hasPmsCompliance: false,
-      incidentReportFiled: false,
-      procurementFulfillmentStatus: 'pending_pr_approval',
-    },
-  ]);
+  // The server is the only source of truth: nothing is shown until it answers,
+  // and a failed write never changes local state.
+  const [vehicles, setVehicles] = useState<VehicleItem[]>([]);
+  const [prs, setPrs] = useState<PurchaseRequisitionItem[]>([]);
+  const [workOrders, setWorkOrders] = useState<RepairWorkOrderItem[]>([]);
+  const [vehicleLoad, setVehicleLoad] = useState<LoadState>({ status: 'loading' });
+  const [procurementLoad, setProcurementLoad] = useState<LoadState>({ status: 'loading' });
   const [incidentModalOpen, setIncidentModalOpen] = useState(false);
   const [selectedIncidentVehicle, setSelectedIncidentVehicle] = useState<VehicleItem | null>(null);
+  // A work order created for an incident report whose report failed to save; reused on retry.
+  const [incidentWorkOrder, setIncidentWorkOrder] = useState<RepairWorkOrderItem | null>(null);
 
   const userName = currentUser?.name || 'System';
+  const canViewFleet = isAuthenticated && hasPermission('view:fleet');
+  const canViewProcurement = isAuthenticated && hasPermission('view:procurement');
+
+  const reportFailure = useCallback(
+    (action: string, err: unknown) => toastError(`${action}: ${failureMessage(err)}`),
+    [toastError],
+  );
 
   // ── Database Data Synchronization (TICKET-101 & TICKET-102) ───────────────
-  const loadFleetData = useCallback(async () => {
+  const loadVehicles = useCallback(async () => {
     try {
-      const [vRes, prData, woData] = await Promise.all([
-        apiFetch('/api/vehicles'),
-        apiFetchAllPages<PurchaseRequisitionItem>('/api/procurement/pr'),
-        apiFetchAllPages<RepairWorkOrderItem>('/api/procurement/orders'),
-      ]);
-      if (vRes.ok) {
-        const vData: VehicleItem[] = await vRes.json();
-        if (Array.isArray(vData) && vData.length > 0) {
-          setVehicles(vData);
-        }
-      }
-      if (prData.length > 0) {
-        setPrs(prData);
-      }
-      if (woData.length > 0) {
-        setWorkOrders(woData);
-      }
-    } catch {
-      // Gracefully retain initial state on network failure
+      const res = await apiFetch('/api/vehicles');
+      if (!res.ok) throw new Error(await readApiError(res, 'The server refused the request'));
+      const data: unknown = await res.json();
+      if (!Array.isArray(data)) throw new Error('The server sent an unexpected response.');
+      setVehicles(data as VehicleItem[]);
+      setVehicleLoad({ status: 'ready' });
+    } catch (err) {
+      setVehicleLoad({ status: 'error', message: failureMessage(err) });
     }
   }, []);
 
-  useEffect(() => {
-    if (isAuthenticated) {
-      void loadFleetData();
+  const loadProcurement = useCallback(async () => {
+    try {
+      const [prData, woData] = await Promise.all([
+        apiFetchAllPages<PurchaseRequisitionItem>('/api/procurement/pr'),
+        apiFetchAllPages<RepairWorkOrderItem>('/api/procurement/orders'),
+      ]);
+      setPrs(prData);
+      setWorkOrders(woData);
+      setProcurementLoad({ status: 'ready' });
+    } catch (err) {
+      setProcurementLoad({ status: 'error', message: failureMessage(err) });
     }
-  }, [isAuthenticated, loadFleetData]);
+  }, []);
+
+  const retryVehicles = useCallback(() => {
+    setVehicleLoad({ status: 'loading' });
+    void loadVehicles();
+  }, [loadVehicles]);
+
+  const retryProcurement = useCallback(() => {
+    setProcurementLoad({ status: 'loading' });
+    void loadProcurement();
+  }, [loadProcurement]);
+
+  useEffect(() => {
+    if (canViewFleet) void loadVehicles();
+  }, [canViewFleet, loadVehicles]);
+
+  useEffect(() => {
+    if (canViewProcurement) void loadProcurement();
+  }, [canViewProcurement, loadProcurement]);
 
   // ── Memoized notification count ───────────────────────────────────────────
   const notifications = useMemo(
@@ -361,85 +374,55 @@ function InnerApp() {
     [vehicles, prs],
   );
 
-  // ── Stabilized callbacks with REST persistence ─────────────────────────────
+  // ── Server-confirmed writes: success is reported only after the server accepts ──
 
   const handleLogMileage = useCallback(
     async (vehicleId: string, newKm: number) => {
+      let updated: VehicleItem;
       try {
-        const res = await apiFetch(`/api/vehicles/${encodeURIComponent(vehicleId)}/mileage`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ endingKm: newKm }),
-        });
-        if (!res.ok) {
-          const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.error || 'Failed to update vehicle odometer');
-        }
-        const updated: VehicleItem = await res.json();
-        setVehicles((prev) => prev.map((v) => (v.id === vehicleId ? { ...v, ...updated } : v)));
-        const isDue = updated.status === 'pms_due';
-        addLog({
-          module: 'Fleet',
-          action: 'Updated',
-          subject: `Vehicle ${updated.plateNumber || vehicleId}`,
-          description: `Odometer updated to ${newKm.toLocaleString()} KM.${isDue ? ' PMS now due.' : ''}`,
-          severity: isDue ? 'warning' : 'info',
-          user: userName,
-          metadata: { previous_km: updated.currentKm, new_km: newKm },
-        });
-        toastSuccess(`Odometer updated to ${newKm.toLocaleString()} KM.`);
-      } catch {
-        // Fallback update to local state if offline or demo
-        setVehicles((prev) =>
-          prev.map((v) => {
-            if (v.id !== vehicleId) return v;
-            const nextDue = v.lastPmsKm + v.pmsIntervalKm;
-            const isDue = newKm >= nextDue;
-            const status = isDue
-              ? 'pms_due'
-              : newKm >= nextDue - 500
-                ? 'pms_approaching'
-                : 'active';
-            return {
-              ...v,
-              currentKm: newKm,
-              status: isDue ? 'pms_due' : v.status,
-              computedPmsStatus: status,
-            };
-          }),
+        updated = await sendJson<VehicleItem>(
+          `/api/vehicles/${encodeURIComponent(vehicleId)}/mileage`,
+          'POST',
+          { endingKm: newKm },
+          'Odometer update failed',
         );
-        toastSuccess(`Odometer updated to ${newKm.toLocaleString()} KM.`);
+      } catch (err) {
+        reportFailure('Odometer not updated', err);
+        return false;
       }
+      setVehicles((prev) => prev.map((v) => (v.id === vehicleId ? { ...v, ...updated } : v)));
+      const isDue = updated.status === 'pms_due';
+      addLog({
+        module: 'Fleet',
+        action: 'Updated',
+        subject: `Vehicle ${updated.plateNumber || vehicleId}`,
+        description: `Odometer updated to ${newKm.toLocaleString()} KM.${isDue ? ' PMS now due.' : ''}`,
+        severity: isDue ? 'warning' : 'info',
+        user: userName,
+        metadata: { previous_km: updated.currentKm, new_km: newKm },
+      });
+      toastSuccess(`Odometer updated to ${newKm.toLocaleString()} KM.`);
+      return true;
     },
-    [addLog, userName, toastSuccess],
+    [addLog, userName, toastSuccess, reportFailure],
   );
 
   const handleSchedulePms = useCallback(
     async (vehicle: VehicleItem) => {
       try {
-        const res = await apiFetch('/api/maintenance/pms/schedule', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
+        await sendJson(
+          '/api/maintenance/pms/schedule',
+          'POST',
+          {
             vehicleId: vehicle.id,
             pmsKm: vehicle.currentKm,
-            notes: `Scheduled 5,000 KM PMS order for ${vehicle.plateNumber}`,
-          }),
-        });
-        if (res.ok) {
-          addLog({
-            module: 'PMS',
-            action: 'Dispatched',
-            subject: `Vehicle ${vehicle.plateNumber}`,
-            description: `PMS service order dispatched at ${vehicle.currentKm.toLocaleString()} KM.`,
-            severity: 'success',
-            user: userName,
-          });
-          toastSuccess(`PMS Service Order drafted for ${vehicle.plateNumber}.`);
-          return;
-        }
-      } catch {
-        // Fallback
+            notes: `Scheduled PMS order for ${vehicle.plateNumber}`,
+          },
+          'PMS scheduling failed',
+        );
+      } catch (err) {
+        reportFailure(`PMS not scheduled for ${vehicle.plateNumber}`, err);
+        return;
       }
       addLog({
         module: 'PMS',
@@ -449,11 +432,9 @@ function InnerApp() {
         severity: 'success',
         user: userName,
       });
-      toastSuccess(
-        `PMS Service Order drafted for ${vehicle.plateNumber} at ${vehicle.currentKm} KM.`,
-      );
+      toastSuccess(`PMS service order drafted for ${vehicle.plateNumber}.`);
     },
-    [addLog, userName, toastSuccess],
+    [addLog, userName, toastSuccess, reportFailure],
   );
 
   const handleRequestRepair = useCallback(
@@ -466,217 +447,174 @@ function InnerApp() {
         setIncidentModalOpen(true);
         return;
       }
+      let order: RepairWorkOrderItem;
       try {
-        const res = await apiFetch('/api/maintenance/repair', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            vehicleId: vehicle.id,
-            description: 'Scheduled preventative overhaul',
-          }),
-        });
-        if (res.ok) {
-          const newWo = await res.json();
-          setWorkOrders((prev) => [newWo, ...prev]);
-          addLog({
-            module: 'Work Order',
-            action: 'Created',
-            subject: newWo.workOrderNumber,
-            description: `Work order created for ${vehicle.plateNumber}: ${newWo.description}`,
-            severity: 'info',
-            user: userName,
-          });
-          toastSuccess(`Work Order ${newWo.workOrderNumber} drafted.`);
-          return;
-        }
-      } catch {
-        // Fallback
+        ({ order } = await sendJson<{ order: RepairWorkOrderItem }>(
+          '/api/maintenance/repair',
+          'POST',
+          { vehicleId: vehicle.id, description: 'Scheduled preventative overhaul' },
+          'Work order creation failed',
+        ));
+      } catch (err) {
+        reportFailure(`Work order not created for ${vehicle.plateNumber}`, err);
+        return;
       }
-      const newWo: RepairWorkOrderItem = {
-        id: `wo-${Date.now()}`,
-        workOrderNumber: `WO-2026-${Math.floor(1000 + Math.random() * 9000)}`,
-        vehicleId: vehicle.id,
-        vehiclePlate: vehicle.plateNumber,
-        description: 'Scheduled preventative overhaul',
-        status: 'pending',
-        hasPmsCompliance: true,
-        incidentReportFiled: false,
-        procurementFulfillmentStatus: 'pending_pr_approval',
-      };
-      setWorkOrders((prev) => [newWo, ...prev]);
+      setWorkOrders((prev) => [{ ...order, vehiclePlate: vehicle.plateNumber }, ...prev]);
+      void loadVehicles();
       addLog({
         module: 'Work Order',
         action: 'Created',
-        subject: newWo.workOrderNumber,
-        description: `Work order created for ${vehicle.plateNumber}: ${newWo.description}`,
+        subject: order.workOrderNumber,
+        description: `Work order created for ${vehicle.plateNumber}: ${order.description}`,
         severity: 'info',
         user: userName,
       });
-      toastSuccess(`Work Order ${newWo.workOrderNumber} drafted.`);
+      toastSuccess(`Work order ${order.workOrderNumber} created.`);
     },
-    [addLog, userName, toastSuccess],
+    [addLog, userName, toastSuccess, reportFailure, loadVehicles],
   );
 
+  /**
+   * Overdue-PMS repair: create the work order, then file the incident report
+   * against it. The reporter is the signed-in user (the server records it).
+   * If the report fails, the created work order is kept and reused on retry.
+   */
   const handleIncidentSubmit = useCallback(
-    async (data: { reportedBy: string; reason: string }) => {
-      setSelectedIncidentVehicle((prev) => {
-        if (!prev) return null;
-        const newWo: RepairWorkOrderItem = {
-          id: `wo-${Date.now()}`,
-          workOrderNumber: `WO-2026-${Math.floor(1000 + Math.random() * 9000)}`,
-          vehicleId: prev.id,
-          vehiclePlate: prev.plateNumber,
-          description: `Repair authorized: ${data.reason}`,
-          status: 'pending',
-          hasPmsCompliance: false,
-          incidentReportFiled: true,
-          procurementFulfillmentStatus: 'pending_pr_approval',
-        };
-        setWorkOrders((prevWos) => [newWo, ...prevWos]);
-        addLog({
-          module: 'Incident Report',
-          action: 'Submitted',
-          subject: `Vehicle ${prev.plateNumber}`,
-          description: `Incident report filed by ${data.reportedBy}: ${data.reason}`,
-          severity: 'error',
-          user: data.reportedBy,
-        });
-        addLog({
-          module: 'Work Order',
-          action: 'Created',
-          subject: newWo.workOrderNumber,
-          description: `Work order ${newWo.workOrderNumber} created from incident report.`,
-          severity: 'warning',
-          user: userName,
-        });
-        toastSuccess(`Incident Report filed by ${data.reportedBy}.`);
-        return prev;
-      });
+    async (data: IncidentReportInput) => {
+      const vehicle = selectedIncidentVehicle;
+      if (!vehicle) return false;
+
+      let order =
+        incidentWorkOrder && incidentWorkOrder.vehicleId === vehicle.id ? incidentWorkOrder : null;
+      if (!order) {
+        try {
+          ({ order } = await sendJson<{ order: RepairWorkOrderItem }>(
+            '/api/maintenance/repair',
+            'POST',
+            {
+              vehicleId: vehicle.id,
+              description: `Repair after overdue PMS: ${data.reason}`.slice(0, 500),
+            },
+            'Work order creation failed',
+          ));
+        } catch (err) {
+          reportFailure('Work order not created', err);
+          return false;
+        }
+        const created = { ...order, vehiclePlate: vehicle.plateNumber };
+        setIncidentWorkOrder(created);
+        setWorkOrders((prev) => [created, ...prev]);
+      }
+
+      try {
+        await sendJson(
+          '/api/maintenance/incident-report',
+          'POST',
+          {
+            vehicleId: vehicle.id,
+            repairWorkOrderId: order.id,
+            incidentDate: data.incidentDate,
+            reason: data.reason,
+            damagesDescription: data.damagesDescription,
+            preventativeAction: data.preventativeAction || undefined,
+          },
+          'Incident report failed',
+        );
+      } catch (err) {
+        toastError(
+          `Work order ${order.workOrderNumber} was created, but the incident report was not saved: ${failureMessage(err)} The work order stays locked until the report is filed — correct the form and submit again.`,
+        );
+        return false;
+      }
+
+      const orderId = order.id;
+      setWorkOrders((prev) =>
+        prev.map((w) => (w.id === orderId ? { ...w, incidentReportFiled: true } : w)),
+      );
+      setIncidentWorkOrder(null);
       setIncidentModalOpen(false);
+      void loadVehicles();
+      addLog({
+        module: 'Incident Report',
+        action: 'Submitted',
+        subject: `Vehicle ${vehicle.plateNumber}`,
+        description: `Incident report filed for ${order.workOrderNumber}: ${data.reason}`,
+        severity: 'error',
+        user: userName,
+      });
+      toastSuccess(`Incident report filed. Work order ${order.workOrderNumber} created.`);
+      return true;
     },
-    [addLog, userName, toastSuccess],
+    [
+      selectedIncidentVehicle,
+      incidentWorkOrder,
+      addLog,
+      userName,
+      toastSuccess,
+      toastError,
+      reportFailure,
+      loadVehicles,
+    ],
   );
 
   const handleIncidentClose = useCallback(() => setIncidentModalOpen(false), []);
 
   const handleApprovePr = useCallback(
     async (prId: string) => {
+      let updated: PurchaseRequisitionItem;
       try {
-        const res = await apiFetch(`/api/procurement/pr/${encodeURIComponent(prId)}/approve`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ approverName: userName }),
-        });
-        if (res.ok) {
-          const updated = await res.json();
-          setPrs((prev) => prev.map((p) => (p.id === prId ? { ...p, ...updated } : p)));
-          addLog({
-            module: 'Purchase Requisition',
-            action: 'Approved',
-            subject: updated.prNumber || prId,
-            description: `PR approved by ${userName}. Amount: ₱${updated.amount?.toLocaleString() || '—'}.`,
-            severity: 'success',
-            user: userName,
-          });
-          toastSuccess('PR approved!');
-          return;
-        }
-      } catch {
-        // Fallback
-      }
-      setPrs((prev) => {
-        const pr = prev.find((p) => p.id === prId);
-        addLog({
-          module: 'Purchase Requisition',
-          action: 'Approved',
-          subject: pr?.prNumber || prId,
-          description: `PR approved by ${userName}. Amount: ₱${pr?.amount.toLocaleString() || '—'}.`,
-          severity: 'success',
-          user: userName,
-        });
-        toastSuccess('PR approved!');
-        return prev.map((p) =>
-          p.id === prId ? { ...p, status: 'approved', approvedBy: `${userName} (Finance)` } : p,
+        updated = await sendJson<PurchaseRequisitionItem>(
+          `/api/procurement/pr/${encodeURIComponent(prId)}/approve`,
+          'PATCH',
+          { approverName: userName },
+          'Approval failed',
         );
+      } catch (err) {
+        reportFailure('PR not approved', err);
+        return;
+      }
+      setPrs((prev) => prev.map((p) => (p.id === prId ? { ...p, ...updated } : p)));
+      addLog({
+        module: 'Purchase Requisition',
+        action: 'Approved',
+        subject: updated.prNumber || prId,
+        description: `PR approved by ${userName}. Amount: ₱${updated.amount?.toLocaleString() || '—'}.`,
+        severity: 'success',
+        user: userName,
       });
+      toastSuccess(updated.prNumber ? `PR ${updated.prNumber} approved.` : 'PR approved.');
     },
-    [addLog, userName, toastSuccess],
+    [addLog, userName, toastSuccess, reportFailure],
   );
 
   const handleUnlockWorkOrder = useCallback(
     async (workOrderId: string, prId: string) => {
+      let order: Partial<RepairWorkOrderItem> | undefined;
       try {
-        const res = await apiFetch(
+        ({ order } = await sendJson<{ order?: Partial<RepairWorkOrderItem> }>(
           `/api/maintenance/work-order/${encodeURIComponent(workOrderId)}/unlock`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ prId }),
-          },
-        );
-        if (res.ok) {
-          const result = await res.json();
-          setWorkOrders((prevWos) =>
-            prevWos.map((wo) =>
-              wo.id === workOrderId
-                ? {
-                    ...wo,
-                    ...result.order,
-                    status: 'approved',
-                    procurementFulfillmentStatus: 'pr_approved',
-                  }
-                : wo,
-            ),
-          );
-          addLog({
-            module: 'Work Order',
-            action: 'Approved',
-            subject: result.order?.workOrderNumber || workOrderId,
-            description: `Work order unlocked after PR was confirmed approved.`,
-            severity: 'success',
-            user: userName,
-          });
-          toastSuccess('Work Order unlocked!');
-          return;
-        }
-      } catch {
-        // Fallback
+          'POST',
+          { prId },
+          'Unlock failed',
+        ));
+      } catch (err) {
+        reportFailure('Work order not unlocked', err);
+        return;
       }
-      setPrs((currentPrs) => {
-        const pr = currentPrs.find((p) => p.id === prId);
-        if (!pr || pr.status !== 'approved') {
-          toastWarning('Blocked: PR not yet approved.');
-          addLog({
-            module: 'Work Order',
-            action: 'Rejected',
-            subject: workOrderId,
-            description: 'Work order unlock blocked — linked PR not approved.',
-            severity: 'warning',
-            user: userName,
-          });
-          return currentPrs;
-        }
-        setWorkOrders((prevWos) => {
-          const wo = prevWos.find((w) => w.id === workOrderId);
-          addLog({
-            module: 'Work Order',
-            action: 'Approved',
-            subject: wo?.workOrderNumber || workOrderId,
-            description: `Work order unlocked after PR ${pr.prNumber} was confirmed approved.`,
-            severity: 'success',
-            user: userName,
-          });
-          toastSuccess('Work Order unlocked!');
-          return prevWos.map((wo) =>
-            wo.id === workOrderId
-              ? { ...wo, status: 'approved', procurementFulfillmentStatus: 'pr_approved' }
-              : wo,
-          );
-        });
-        return currentPrs;
+      setWorkOrders((prevWos) =>
+        prevWos.map((wo) => (wo.id === workOrderId ? { ...wo, ...order } : wo)),
+      );
+      addLog({
+        module: 'Work Order',
+        action: 'Approved',
+        subject: order?.workOrderNumber || workOrderId,
+        description: `Work order unlocked after PR was confirmed approved.`,
+        severity: 'success',
+        user: userName,
       });
+      toastSuccess('Work order unlocked.');
     },
-    [addLog, userName, toastSuccess, toastWarning],
+    [addLog, userName, toastSuccess, reportFailure],
   );
 
   const handleUpdateFulfillment = useCallback(
@@ -684,120 +622,66 @@ function InnerApp() {
       workOrderId: string,
       status: 'in_maintenance' | 'work_completed' | 'vehicle_operational',
     ) => {
+      let updated: RepairWorkOrderItem;
       try {
-        const res = await apiFetch(
+        updated = await sendJson<RepairWorkOrderItem>(
           `/api/procurement/orders/${encodeURIComponent(workOrderId)}/fulfillment`,
-          {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ status }),
-          },
+          'PATCH',
+          { status },
+          'Fulfillment update failed',
         );
-        if (res.ok) {
-          const updated = await res.json();
-          setWorkOrders((prevWos) =>
-            prevWos.map((w) => (w.id === workOrderId ? { ...w, ...updated } : w)),
-          );
-          if (status === 'vehicle_operational') {
-            void loadFleetData();
-            toastSuccess(`Vehicle restored to Operational!`);
-          } else {
-            toastSuccess('Fulfillment updated.');
-          }
-          addLog({
-            module: 'Work Order',
-            action: 'Updated',
-            subject: updated.workOrderNumber || workOrderId,
-            description: `Fulfillment status updated to "${status.replace(/_/g, ' ')}".`,
-            severity: 'info',
-            user: userName,
-          });
-          return;
-        }
-      } catch {
-        // Fallback
+      } catch (err) {
+        reportFailure('Work order not updated', err);
+        return;
       }
-      setWorkOrders((prevWos) => {
-        const targetWo = prevWos.find((w) => w.id === workOrderId);
-        if (status === 'vehicle_operational' && targetWo) {
-          setVehicles((prevVs) =>
-            prevVs.map((v) =>
-              v.id === targetWo.vehicleId ? { ...v, status: 'active', lastPmsKm: v.currentKm } : v,
-            ),
-          );
-          addLog({
-            module: 'Fleet',
-            action: 'Completed',
-            subject: `Vehicle ${targetWo.vehiclePlate}`,
-            description: `Vehicle ${targetWo.vehiclePlate} returned to operational status after maintenance (${targetWo.workOrderNumber}).`,
-            severity: 'success',
-            user: userName,
-          });
-          toastSuccess(`Vehicle ${targetWo.vehiclePlate} restored to Operational!`);
-        } else {
-          addLog({
-            module: 'Work Order',
-            action: 'Updated',
-            subject: targetWo?.workOrderNumber || workOrderId,
-            description: `Fulfillment status updated to "${status.replace(/_/g, ' ')}".`,
-            severity: 'info',
-            user: userName,
-          });
-          toastSuccess('Fulfillment updated.');
-        }
-        return prevWos.map((wo) =>
-          wo.id === workOrderId ? { ...wo, procurementFulfillmentStatus: status } : wo,
-        );
+      setWorkOrders((prevWos) =>
+        prevWos.map((w) => (w.id === workOrderId ? { ...w, ...updated } : w)),
+      );
+      if (status === 'vehicle_operational') {
+        void loadVehicles();
+        toastSuccess('Vehicle restored to operational.');
+      } else {
+        toastSuccess('Fulfillment updated.');
+      }
+      addLog({
+        module: 'Work Order',
+        action: 'Updated',
+        subject: updated.workOrderNumber || workOrderId,
+        description: `Fulfillment status updated to "${status.replace(/_/g, ' ')}".`,
+        severity: 'info',
+        user: userName,
       });
     },
-    [addLog, userName, toastSuccess, loadFleetData],
+    [addLog, userName, toastSuccess, reportFailure, loadVehicles],
   );
 
   const handleCreatePr = useCallback(
     async (department: string, purpose: string, amount: number) => {
+      let created: PurchaseRequisitionItem;
       try {
-        const res = await apiFetch('/api/procurement/pr', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ department, purpose, amount }),
-        });
-        if (res.ok) {
-          const created = await res.json();
-          setPrs((prev) => [created, ...prev]);
-          addLog({
-            module: 'Purchase Requisition',
-            action: 'Created',
-            subject: created.prNumber,
-            description: `PR created by ${department}: ${purpose}. Amount: ₱${amount.toLocaleString()}.`,
-            severity: 'info',
-            user: userName,
-          });
-          toastSuccess(`PR ${created.prNumber} created.`);
-          return;
-        }
-      } catch {
-        // Fallback
+        created = await sendJson<PurchaseRequisitionItem>(
+          '/api/procurement/pr',
+          'POST',
+          { department, purpose, amount },
+          'PR creation failed',
+        );
+      } catch (err) {
+        reportFailure('PR not created', err);
+        return false;
       }
-      const newPr: PurchaseRequisitionItem = {
-        id: `pr-${Date.now()}`,
-        prNumber: `PR-2026-${Math.floor(1000 + Math.random() * 9000)}`,
-        department,
-        purpose,
-        amount,
-        status: 'pending',
-      };
-      setPrs((prev) => [newPr, ...prev]);
+      setPrs((prev) => [created, ...prev]);
       addLog({
         module: 'Purchase Requisition',
         action: 'Created',
-        subject: newPr.prNumber,
+        subject: created.prNumber,
         description: `PR created by ${department}: ${purpose}. Amount: ₱${amount.toLocaleString()}.`,
         severity: 'info',
         user: userName,
       });
-      toastSuccess(`PR ${newPr.prNumber} created.`);
+      toastSuccess(`PR ${created.prNumber} created.`);
+      return true;
     },
-    [addLog, userName, toastSuccess],
+    [addLog, userName, toastSuccess, reportFailure],
   );
 
   const handleTsrfSubmit = useCallback(
@@ -864,6 +748,9 @@ function InnerApp() {
               <ProtectedRoute permission="view:fleet">
                 <FleetPage
                   vehicles={vehicles}
+                  loadState={vehicleLoad}
+                  onRetryLoad={retryVehicles}
+                  reporterName={userName}
                   onLogMileage={handleLogMileage}
                   onSchedulePms={handleSchedulePms}
                   onRequestRepair={handleRequestRepair}
@@ -894,6 +781,8 @@ function InnerApp() {
                 <ProcurementPage
                   prs={prs}
                   workOrders={workOrders}
+                  loadState={procurementLoad}
+                  onRetryLoad={retryProcurement}
                   onApprovePr={handleApprovePr}
                   onUnlockWorkOrder={handleUnlockWorkOrder}
                   onUpdateFulfillment={handleUpdateFulfillment}

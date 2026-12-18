@@ -33,7 +33,6 @@ src/
 │   │
 │   ├── dashboard/        # Executive Fleet Hub Overview
 │   │   ├── DashboardOverview.tsx   # Fleet KPI cards, active trips, PMS health
-│   │   ├── FleetHubDashboard.tsx   # Multi-module tabbed dashboard
 │   │   └── index.ts
 │   │
 │   ├── fleet/            # Vehicle Registry & 5,000 KM PMS Enforcement (Module B)

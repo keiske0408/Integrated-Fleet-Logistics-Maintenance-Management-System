@@ -36,7 +36,7 @@ import { describeIntakeRevision } from '@/features/form-builder/PublishedTsrfFor
 import { createEditorHistory, editorHistoryReducer } from '@/features/form-builder/editorHistory';
 import { formatFieldOptions, parseFieldOptions } from '@/features/form-builder/fieldConfiguration';
 import { evaluateFormState, getNodeState, sectionAccessKey } from '@/features/form-builder/rules';
-import type { FormDefinition } from '@/features/form-builder/types';
+import type { FormDefinition, WorkflowStage } from '@/features/form-builder/types';
 
 describe('TSRF form definition', () => {
   it('resolves nested groups, section inheritance and stage ceilings in one evaluation', () => {
@@ -1147,6 +1147,7 @@ describe('TSRF form definition', () => {
         {
           id: 'stage_1',
           label: 'Stage 1',
+          statusCategory: 'in_review',
           fieldPermissions: {
             fieldA: { department_requester: 'edit' as const },
             fieldB: { department_requester: 'read' as const },
@@ -1155,6 +1156,7 @@ describe('TSRF form definition', () => {
         {
           id: 'stage_2',
           label: 'Stage 2',
+          statusCategory: 'in_review',
           fieldPermissions: {
             fieldA: { department_requester: 'edit' as const },
             fieldB: { department_requester: 'hidden' as const },
@@ -1192,8 +1194,8 @@ describe('TSRF form definition', () => {
 
     it('bulk updates single field permission across stages cleanly', () => {
       const stages = [
-        { id: 'stage_1', label: 'Stage 1', fieldPermissions: {} },
-        { id: 'stage_2', label: 'Stage 2', fieldPermissions: {} },
+        { id: 'stage_1', label: 'Stage 1', statusCategory: 'in_review', fieldPermissions: {} },
+        { id: 'stage_2', label: 'Stage 2', statusCategory: 'in_review', fieldPermissions: {} },
       ];
 
       const updated = bulkUpdateSingleFieldPermission({
@@ -1209,15 +1211,16 @@ describe('TSRF form definition', () => {
     });
 
     it('copies stage permissions selectively by role', () => {
-      const stages = [
+      const stages: WorkflowStage[] = [
         {
           id: 'stage_source',
           label: 'Source',
+          statusCategory: 'in_review',
           fieldPermissions: {
             fieldA: { requester: 'read' as const, admin: 'edit' as const },
           },
         },
-        { id: 'stage_dest', label: 'Dest', fieldPermissions: {} },
+        { id: 'stage_dest', label: 'Dest', statusCategory: 'in_review', fieldPermissions: {} },
       ];
 
       const copiedRoleOnly = copyStagePermissions({
