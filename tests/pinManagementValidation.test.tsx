@@ -134,6 +134,8 @@ function mockLovAndPinFetch(customPinHandler?: (url: string, init?: RequestInit)
       const handled = customPinHandler(url, init);
       if (handled) return handled;
     }
+    // Older backend without the snapshot endpoint: exercises the per-list fallback.
+    if (url === '/api/lov/snapshot') return { ok: false, status: 404, json: async () => ({}) };
     if (url === '/api/lov/lists') {
       return { ok: true, json: async () => LOV_LISTS };
     }

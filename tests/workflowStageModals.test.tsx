@@ -268,6 +268,8 @@ describe('WorkflowStageMatrix Add Stage & Add Transition modals', () => {
       if (url === '/api/users') {
         return { ok: true, json: async () => [] };
       }
+      // Older backend without the snapshot endpoint: exercises the per-list fallback.
+      if (url === '/api/lov/snapshot') return { ok: false, status: 404, json: async () => ({}) };
       if (url === '/api/lov/lists') {
         return { ok: true, json: async () => customLists };
       }

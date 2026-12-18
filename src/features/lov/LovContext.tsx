@@ -26,6 +26,65 @@ async function lovRequest<T>(path: string, init?: RequestInit): Promise<T> {
   return result as T;
 }
 
+type ServerLovAttribute = Omit<LovAttribute, 'listCode'> & { listId?: string; options: string[] };
+type ServerLovItem = Omit<LovItem, 'listCode'> & { listId?: string; attrs: LovItem['attrs'] };
+interface LovCollection {
+  list: LovList;
+  attributes: LovAttribute[];
+  items: LovItem[];
+}
+
+/**
+ * Loads every list with its attributes and items. Uses the single snapshot request; an older
+ * backend without it gets the previous one-request-per-list loading.
+ */
+async function loadLovCollections(): Promise<LovCollection[]> {
+  const response = await apiFetch('/api/lov/snapshot');
+  if (response.ok) {
+    const snapshot = (await response.json()) as {
+      lists: LovList[];
+      attributes: ServerLovAttribute[];
+      items: ServerLovItem[];
+    };
+    return snapshot.lists.map((list) => ({
+      list,
+      attributes: snapshot.attributes
+        .filter((attribute) => attribute.listId === list.id)
+        .map((attribute) => ({ ...attribute, listCode: list.code })),
+      items: snapshot.items
+        .filter((item) => item.listId === list.id)
+        .map((item) => ({ ...item, listCode: list.code })),
+    }));
+  }
+  if (response.status !== 404) {
+    const result = await response.json().catch(() => null);
+    throw new Error(
+      result?.message ||
+        result?.error ||
+        `Reference data request failed (HTTP ${response.status}).`,
+    );
+  }
+  const serverLists = await lovRequest<Array<LovList>>('/lists');
+  return Promise.all(
+    serverLists.map(async (list) => {
+      const [metadata, serverItems] = await Promise.all([
+        lovRequest<LovList & { attributes: ServerLovAttribute[] }>(
+          `/lists/${encodeURIComponent(list.code)}`,
+        ),
+        lovRequest<ServerLovItem[]>(`/lists/${encodeURIComponent(list.code)}/items`),
+      ]);
+      return {
+        list: metadata,
+        attributes: metadata.attributes.map((attribute) => ({
+          ...attribute,
+          listCode: list.code,
+        })),
+        items: serverItems.map((item) => ({ ...item, listCode: list.code })),
+      };
+    }),
+  );
+}
+
 // ─── Seed Data: Lists ─────────────────────────────────────────────────────────
 
 const SEED_LISTS: LovList[] = [
@@ -1124,29 +1183,7 @@ export function LovProvider({ children }: { children: React.ReactNode }) {
     let cancelled = false;
     const load = async () => {
       try {
-        const serverLists = await lovRequest<Array<LovList>>('/lists');
-        const collections = await Promise.all(
-          serverLists.map(async (list) => {
-            const [metadata, serverItems] = await Promise.all([
-              lovRequest<
-                LovList & {
-                  attributes: Array<Omit<LovAttribute, 'listCode'> & { options: string[] }>;
-                }
-              >(`/lists/${encodeURIComponent(list.code)}`),
-              lovRequest<Array<Omit<LovItem, 'listCode'> & { attrs: LovItem['attrs'] }>>(
-                `/lists/${encodeURIComponent(list.code)}/items`,
-              ),
-            ]);
-            return {
-              list: metadata,
-              attributes: metadata.attributes.map((attribute) => ({
-                ...attribute,
-                listCode: list.code,
-              })),
-              items: serverItems.map((item) => ({ ...item, listCode: list.code })),
-            };
-          }),
-        );
+        const collections = await loadLovCollections();
         if (cancelled) return;
         setLists(
           collections.map(({ list }) => ({
