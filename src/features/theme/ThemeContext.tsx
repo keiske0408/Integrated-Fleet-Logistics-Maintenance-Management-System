@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useState, useCallback } from 'react';
 import { safeStorage } from '@/lib/storage';
 import { apiFetch } from '@/lib/api';
 
@@ -193,23 +193,17 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     safeStorage.setItem('fleet_theme', theme);
   }, [theme]);
 
-  const setTheme = (t: Theme) => setThemeState(t);
-  const toggleTheme = () => setThemeState((prev) => (prev === 'dark' ? 'light' : 'dark'));
-
-  return (
-    <ThemeContext.Provider
-      value={{
-        theme,
-        toggleTheme,
-        setTheme,
-        systemTheme,
-        isLoadingTheme,
-        refreshTheme,
-      }}
-    >
-      {children}
-    </ThemeContext.Provider>
+  const setTheme = useCallback((t: Theme) => setThemeState(t), []);
+  const toggleTheme = useCallback(
+    () => setThemeState((prev) => (prev === 'dark' ? 'light' : 'dark')),
+    [],
   );
+  const value = useMemo(
+    () => ({ theme, toggleTheme, setTheme, systemTheme, isLoadingTheme, refreshTheme }),
+    [theme, toggleTheme, setTheme, systemTheme, isLoadingTheme, refreshTheme],
+  );
+
+  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }
 
 export function useTheme(): ThemeContextValue {

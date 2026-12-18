@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
+import React, { createContext, useContext, useMemo, useState, useCallback, useEffect } from 'react';
 import { useAuth } from '@/features/auth/AuthContext';
 import { apiFetch } from '@/lib/api';
 
@@ -259,11 +259,12 @@ export function ActivityLogProvider({ children }: { children: React.ReactNode })
     [],
   );
 
-  return (
-    <ActivityLogContext.Provider value={{ logs, isLoading, refreshLogs, addLog, deleteLogs }}>
-      {children}
-    </ActivityLogContext.Provider>
+  const value = useMemo(
+    () => ({ logs, isLoading, refreshLogs, addLog, deleteLogs }),
+    [logs, isLoading, refreshLogs, addLog, deleteLogs],
   );
+
+  return <ActivityLogContext.Provider value={value}>{children}</ActivityLogContext.Provider>;
 }
 
 export function useActivityLog(): ActivityLogContextValue {

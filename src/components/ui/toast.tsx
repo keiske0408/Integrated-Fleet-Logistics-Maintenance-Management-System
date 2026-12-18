@@ -1,4 +1,12 @@
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { CheckCircle2, XCircle, AlertTriangle, X } from 'lucide-react';
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
@@ -13,8 +21,8 @@ export interface Toast {
   dismissing?: boolean;
 }
 
+/** Only stable functions: showing a toast never re-renders the components that use this. */
 interface ToastContextValue {
-  toasts: Toast[];
   showToast: (message: string, type?: ToastType) => void;
   success: (message: string) => void;
   error: (message: string) => void;
@@ -91,10 +99,15 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
+  const value = useMemo(
+    () => ({ showToast, success, error, warning, dismiss }),
+    [showToast, success, error, warning, dismiss],
+  );
+
   return (
-    <ToastContext.Provider value={{ toasts, showToast, success, error, warning, dismiss }}>
+    <ToastContext.Provider value={value}>
       {children}
-      <ToastContainer />
+      <ToastContainer toasts={toasts} dismiss={dismiss} />
     </ToastContext.Provider>
   );
 }
@@ -131,9 +144,7 @@ const CONFIG: Record<
 
 // ─── Toast Container ───────────────────────────────────────────────────────────
 
-function ToastContainer() {
-  const { toasts, dismiss } = useToast();
-
+function ToastContainer({ toasts, dismiss }: { toasts: Toast[]; dismiss: (id: string) => void }) {
   if (toasts.length === 0) return null;
 
   return (

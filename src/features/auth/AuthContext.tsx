@@ -1,5 +1,4 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { type AccountInfo } from '@azure/msal-browser';
 import { type Permission, type RoleDefinition, DEFAULT_ROLES } from '@/features/roles/RolesContext';
 import {
   apiFetch,
@@ -7,7 +6,7 @@ import {
   registerUnauthorizedHandler,
   setDevelopmentPrincipal,
 } from '@/lib/api';
-import { entraApiScope, entraEnabled, msalInstance } from '@/lib/authClient';
+import { clearEntraAccount, entraEnabled, signInWithEntraPopup } from '@/lib/authClient';
 
 export type { Permission };
 export type Role = string;
@@ -170,7 +169,7 @@ const DEMO_USER_STORAGE_KEY = 'hulma_demo_user_v1';
 const AUTH_SYNC_CHANNEL = 'hulma_fleet_auth_sync';
 const AUTH_SYNC_STORAGE_KEY = 'hulma_fleet_auth_event';
 /** Background re-validation interval while the tab is visible. */
-const SESSION_CHECK_INTERVAL_MS = 15_000;
+const SESSION_CHECK_INTERVAL_MS = 60_000;
 /** Minimum gap between re-validations triggered by focus/visibility events. */
 const SESSION_CHECK_THROTTLE_MS = 2_500;
 const SESSION_ENDED_NOTICE =
@@ -306,7 +305,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     bumpAuthEpoch();
     saveStoredUser(null);
     setDevelopmentPrincipal(null);
-    msalInstance.setActiveAccount(null);
+    clearEntraAccount();
     setCurrentUser(null);
     setSessionNotice(
       reason === 'revoked'
@@ -442,7 +441,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const login = async (email: string, password: string) => {
-    msalInstance.setActiveAccount(null);
+    clearEntraAccount();
     setDevelopmentPrincipal(null);
     const matchesDemoAccount =
       developmentDemoAuthEnabled && USER_PASSWORDS[email.toLowerCase()] === password;
@@ -509,13 +508,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const loginWithEntra = async () => {
     if (!entraEnabled) return { success: false, error: 'Microsoft sign-in is not configured.' };
     try {
-      const result = await msalInstance.loginPopup({ scopes: [entraApiScope] });
-      const account: AccountInfo | null = result.account;
+      const account = await signInWithEntraPopup();
       if (!account) return { success: false, error: 'Microsoft did not return an account.' };
-      msalInstance.setActiveAccount(account);
       const response = await apiFetch('/api/auth/me');
       if (!response.ok) {
-        msalInstance.setActiveAccount(null);
+        clearEntraAccount();
         return {
           success: false,
           error: 'This Microsoft identity is not linked to a Fleet account.',
@@ -527,7 +524,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       postAuthSync('signed_in');
       return { success: true };
     } catch {
-      msalInstance.setActiveAccount(null);
+      clearEntraAccount();
       return { success: false, error: 'Microsoft sign-in could not be completed.' };
     }
   };

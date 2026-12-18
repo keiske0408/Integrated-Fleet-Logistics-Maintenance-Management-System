@@ -5,8 +5,12 @@ const microsoft = vi.hoisted(() => ({
   acquireTokenSilent: vi.fn<() => Promise<{ accessToken: string }>>(),
 }));
 vi.mock('../src/lib/authClient', () => ({
-  entraApiScope: 'api://fleet/access',
-  msalInstance: microsoft,
+  hasEntraAccount: () => microsoft.getActiveAccount() !== null,
+  acquireEntraAccessToken: async () => {
+    const account = microsoft.getActiveAccount();
+    if (!account) return null;
+    return (await microsoft.acquireTokenSilent()).accessToken;
+  },
 }));
 
 import { apiFetch, bumpAuthEpoch, registerUnauthorizedHandler } from '../src/lib/api';

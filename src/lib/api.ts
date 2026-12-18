@@ -1,4 +1,4 @@
-import { entraApiScope, msalInstance } from './authClient';
+import { acquireEntraAccessToken, hasEntraAccount } from './authClient';
 
 interface DevelopmentPrincipal {
   id: string;
@@ -122,10 +122,9 @@ export async function apiFetch(
   const epochAtRequest = authEpoch;
   const sessionAtRequest = hasAuthenticatedSession?.() === true;
   const headers = new Headers(init.headers);
-  const account = msalInstance.getActiveAccount();
-  if (account && entraApiScope) {
-    const result = await msalInstance.acquireTokenSilent({ account, scopes: [entraApiScope] });
-    headers.set('Authorization', `Bearer ${result.accessToken}`);
+  const entraToken = hasEntraAccount() ? await acquireEntraAccessToken() : null;
+  if (entraToken) {
+    headers.set('Authorization', `Bearer ${entraToken}`);
   } else if (
     import.meta.env.DEV &&
     import.meta.env.VITE_ENABLE_DEV_AUTH_HEADERS === 'true' &&
