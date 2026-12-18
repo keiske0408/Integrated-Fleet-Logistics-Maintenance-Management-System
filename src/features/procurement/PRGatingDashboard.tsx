@@ -304,12 +304,14 @@ export function PRGatingDashboard({
               className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs"
             >
               <Input
+                aria-label="Department"
                 placeholder="Department"
                 value={newPrDept}
                 onChange={(e) => setNewPrDept(e.target.value)}
                 className="bg-background"
               />
               <Input
+                aria-label="Purpose"
                 placeholder="Purpose (e.g. Brake replacement)"
                 value={newPrPurpose}
                 onChange={(e) => setNewPrPurpose(e.target.value)}

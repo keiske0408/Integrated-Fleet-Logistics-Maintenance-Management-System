@@ -11,6 +11,7 @@
     "lint:dup": "jscpd src",
     "api:spec": "tsx src/api/openapi.ts && openapi-typescript openapi.json -o src/api/generated-types.ts",
     "test": "vitest run",
+    "test:e2e": "playwright test",
     "prepare": "husky"
   },
   "repository": {
@@ -28,6 +29,7 @@
   "devDependencies": {
     "@commitlint/cli": "^21.2.3",
     "@commitlint/config-conventional": "^21.2.3",
+    "@playwright/test": "1.65.2",
     "@testing-library/react": "^16.3.3",
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.2",

@@ -48,6 +48,21 @@ A unified, full-stack digital platform designed to modernize and centralize vehi
 
 ---
 
+## 🧪 Tests
+
+- `npm test` – unit and component tests (Vitest, jsdom).
+- `npm run typecheck` – TypeScript over `src`, `tests` and `e2e`.
+- `npm run test:e2e` – browser smoke tests (Playwright, `e2e/*.e2e.ts`): a requester opens a
+  new TSRF and is refused with visible reasons; procurement drafts a PR and finance approves it.
+  - Locally it starts `../fleet-backend` (port 5000, its `.env` database) and the Vite dev server
+    (port 5173), or reuses them if they are running. Run `npm run db:seed` in fleet-backend first.
+  - Accounts default to the seed users; override with `E2E_REQUESTER_EMAIL`, `E2E_FINANCE_PASSWORD`, etc.
+  - `E2E_BASE_URL=https://…` runs against a deployed environment without starting servers.
+  - The tests create a purchase requisition named "E2E smoke …"; never point them at production.
+  - First run on a machine without Playwright browsers: `npx playwright install chromium`.
+
+---
+
 ## 📖 Architecture & Implementation Roadmap
 
 - **[Deployment and monitoring](../docs/PRODUCTION_OPERATIONS.md)** – Root Compose commands, existing database volume transition, and query performance checks.
