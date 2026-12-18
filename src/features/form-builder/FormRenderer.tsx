@@ -1217,9 +1217,11 @@ export function FormRenderer(props: FormRendererProps) {
           {summaryErrors.length > 0 ? (
             <>
               <p className="font-semibold text-destructive">
-                {summaryErrors.length === 1
-                  ? '1 field needs attention'
-                  : `${summaryErrors.length} fields need attention`}
+                {summaryErrors.every((error) => !error.path)
+                  ? 'Request not submitted'
+                  : summaryErrors.length === 1
+                    ? '1 field needs attention'
+                    : `${summaryErrors.length} fields need attention`}
               </p>
               <ul className="space-y-0.5 text-muted-foreground">
                 {summaryErrors.slice(0, 3).map((error, index) => (
