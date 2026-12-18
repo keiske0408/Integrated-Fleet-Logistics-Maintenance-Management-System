@@ -243,7 +243,13 @@ export function ActivityLogProvider({ children }: { children: React.ReactNode })
             }
           }
         } catch {
-          // Backend unreachable or offline demo mode; proceed with local state removal
+          // Nothing was deleted on the server, so keep the entries on screen.
+          return {
+            success: false,
+            count: 0,
+            error:
+              "Couldn't reach the server, so nothing was deleted. Try again when you're back online.",
+          };
         }
       }
 

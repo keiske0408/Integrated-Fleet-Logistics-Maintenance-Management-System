@@ -25,6 +25,7 @@ import { Label } from '@/components/ui/label';
 import { Pagination } from '@/components/ui/pagination';
 import { Select } from '@/components/ui/select';
 import { useToast } from '@/components/ui/toast';
+import { useAuth } from '@/features/auth/AuthContext';
 import { cn } from '@/lib/utils';
 import {
   BudgetItemFormFields,
@@ -81,20 +82,26 @@ async function persistLineItemToCatalog(
   while (usedCodes.has(code)) {
     code = `${baseCode}_${suffix++}`;
   }
-  await lov.addItem('LINE_ITEMS', {
-    code,
-    label,
-    status: 'active',
-    attrs: {
-      budget_type: item.budgetType.trim(),
-      uom: item.uom.trim(),
-      unit_cost: Number.isFinite(item.unitCost) ? item.unitCost : 0,
-      gl_number: item.glNumber.trim(),
-      gl_category: item.glCategory.trim(),
-      forms: item.forms.trim(),
-      remarks: item.remarks.trim(),
-    },
-  });
+  // Best-effort: the budget item is already saved; a catalog failure is reported, not thrown.
+  try {
+    await lov.addItem('LINE_ITEMS', {
+      code,
+      label,
+      status: 'active',
+      attrs: {
+        budget_type: item.budgetType.trim(),
+        uom: item.uom.trim(),
+        unit_cost: Number.isFinite(item.unitCost) ? item.unitCost : 0,
+        gl_number: item.glNumber.trim(),
+        gl_category: item.glCategory.trim(),
+        forms: item.forms.trim(),
+        remarks: item.remarks.trim(),
+      },
+    });
+  } catch (error) {
+    return error instanceof Error ? error.message : 'Line item catalog update failed.';
+  }
+  return null;
 }
 
 function StatusBadge({ status }: { status: PinStatus }) {
@@ -120,7 +127,8 @@ export function PinManagementPanel({
 }: PinManagementPanelProps) {
   const { addLog } = useActivityLog();
   const lov = useOptionalLov();
-  const { success: toastSuccess, error: toastError } = useToast();
+  const { success: toastSuccess, error: toastError, warning: toastWarning } = useToast();
+  const { currentUser } = useAuth();
 
   const [pins, setPins] = useState<ProjectPin[]>([]);
   const [loading, setLoading] = useState(true);
@@ -422,7 +430,7 @@ export function PinManagementPanel({
         subject: `PIN: ${savedPin.pinNumber}`,
         description: `${editingPinId ? 'Updated' : 'Created'} Project PIN ${savedPin.pinNumber} (${savedPin.projectName}) with Total Budget ₱${formatCurrency(savedPin.totalBudget)}.`,
         severity: 'success',
-        user: 'Admin',
+        user: currentUser?.name || 'Unknown user',
       });
       toastSuccess(
         editingPinId
@@ -574,7 +582,10 @@ export function PinManagementPanel({
           : `Budget item "${savedItem.budgetId}" added.`,
       );
       if (!editingItemId && !itemCatalogCode && itemSaveToCatalog) {
-        void persistLineItemToCatalog(lov, itemForm);
+        void persistLineItemToCatalog(lov, itemForm).then((catalogError) => {
+          if (catalogError)
+            toastWarning(`Item saved, but not added to the line item catalog: ${catalogError}`);
+        });
       }
       if (keepOpenForAnother && !editingItemId) {
         setItemForm(emptyBudgetItemForm(nextExistingIds, savedItem.budgetType));
@@ -1732,6 +1743,7 @@ function PinCreateEditDialog({
   onSubmit,
 }: PinCreateEditDialogProps) {
   const lov = useOptionalLov();
+  const { warning: toastWarning } = useToast();
   const [step, setStep] = useState<1 | 2>(1);
   const [itemComposerMode, setItemComposerMode] = useState<'closed' | 'add' | 'edit'>('closed');
   const [editingDraftIndex, setEditingDraftIndex] = useState<number | null>(null);
@@ -1840,7 +1852,10 @@ function PinCreateEditDialog({
     const nextItems = [...pinForm.items, cleanedItem];
     setPinForm((prev) => ({ ...prev, items: nextItems }));
     if (!draftCatalogCode && draftSaveToCatalog) {
-      void persistLineItemToCatalog(lov, cleanedItem);
+      void persistLineItemToCatalog(lov, cleanedItem).then((catalogError) => {
+        if (catalogError)
+          toastWarning(`Item saved, but not added to the line item catalog: ${catalogError}`);
+      });
     }
     if (keepOpenForAnother) {
       setDraftItem(

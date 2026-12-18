@@ -949,8 +949,11 @@ export function ActivityLogPage() {
                               </span>
 
                               {entry.source === 'local' && (
-                                <span className="inline-flex rounded-md border border-border px-1.5 py-0.5 text-[9px] font-semibold uppercase text-muted-foreground">
-                                  Local UI
+                                <span
+                                  className="inline-flex rounded-md border border-border px-1.5 py-0.5 text-[9px] font-semibold uppercase text-muted-foreground"
+                                  title="Shown on this device only; not part of the server audit trail."
+                                >
+                                  This device only
                                 </span>
                               )}
                             </div>

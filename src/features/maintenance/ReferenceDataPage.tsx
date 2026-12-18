@@ -8,7 +8,6 @@ import type {
   LovListFormData,
   LovAttributeType,
 } from '@/features/lov';
-import { useActivityLog } from '@/features/activity';
 import { apiFetch } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -436,10 +435,6 @@ export function ReferenceDataPage() {
     updateAttribute,
     deleteAttribute,
   } = useLov();
-  const { addLog } = useActivityLog();
-  const logLocalAction = (event: Parameters<typeof addLog>[0]) => {
-    if (!apiAvailable) addLog(event);
-  };
   const { success: toastSuccess, error: toastError } = useToast();
   const csvInputRef = useRef<HTMLInputElement>(null);
   const [isImporting, setIsImporting] = useState(false);
@@ -708,46 +703,36 @@ export function ReferenceDataPage() {
     setModalMode('item');
   };
 
-  const handleItemSubmit = (e: React.FormEvent) => {
+  // Writes are confirmed by the server before any success message; the server
+  // records them in the activity log. On failure the form stays open as typed.
+  const failed = (action: string, err: unknown) =>
+    toastError(`${action}: ${err instanceof Error ? err.message : 'Request failed.'}`);
+
+  const handleItemSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (editingId) {
-      updateItem(editingId, itemForm);
-      logLocalAction({
-        module: 'Reference Data',
-        action: 'Updated',
-        subject: `${activeList?.name}: ${itemForm.label}`,
-        description: `Updated "${itemForm.label}" (${itemForm.code}) in ${activeList?.name}.`,
-        severity: 'info',
-        user: 'Admin',
-      });
-      showToast(`"${itemForm.label}" updated.`);
-    } else {
-      addItem(activeTabCode, itemForm);
-      logLocalAction({
-        module: 'Reference Data',
-        action: 'Created',
-        subject: `${activeList?.name}: ${itemForm.label}`,
-        description: `Added "${itemForm.label}" (${itemForm.code}) to ${activeList?.name}.`,
-        severity: 'info',
-        user: 'Admin',
-      });
-      showToast(`"${itemForm.label}" added.`);
+    try {
+      if (editingId) {
+        await updateItem(editingId, itemForm);
+        showToast(`"${itemForm.label}" updated.`);
+      } else {
+        await addItem(activeTabCode, itemForm);
+        showToast(`"${itemForm.label}" added.`);
+      }
+      resetItemForm();
+    } catch (err) {
+      failed(`"${itemForm.label}" not saved`, err);
     }
-    resetItemForm();
   };
 
-  const handleDeleteItem = (item: LovItem) => {
-    deleteItem(item.id);
-    setDeleteConfirmId(null);
-    logLocalAction({
-      module: 'Reference Data',
-      action: 'Deleted',
-      subject: `${activeList?.name}: ${item.label}`,
-      description: `Removed "${item.label}" (${item.code}) from ${activeList?.name}.`,
-      severity: 'warning',
-      user: 'Admin',
-    });
-    showToast(`"${item.label}" deleted.`);
+  const handleDeleteItem = async (item: LovItem) => {
+    try {
+      await deleteItem(item.id);
+      showToast(`"${item.label}" deleted.`);
+    } catch (err) {
+      failed(`"${item.label}" not deleted`, err);
+    } finally {
+      setDeleteConfirmId(null);
+    }
   };
 
   // ── List form handlers ──────────────────────────────────────────────────
@@ -757,7 +742,7 @@ export function ReferenceDataPage() {
     setModalMode('list');
   };
 
-  const handleListSubmit = (e: React.FormEvent) => {
+  const handleListSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const code =
       listForm.code ||
@@ -765,15 +750,12 @@ export function ReferenceDataPage() {
         .toUpperCase()
         .replace(/[^A-Z0-9]+/g, '_')
         .replace(/(^_|_$)/g, '');
-    addList({ ...listForm, code });
-    logLocalAction({
-      module: 'Reference Data',
-      action: 'Created',
-      subject: `List: ${listForm.name}`,
-      description: `Created new reference data list "${listForm.name}" (${code}).`,
-      severity: 'info',
-      user: 'Admin',
-    });
+    try {
+      await addList({ ...listForm, code });
+    } catch (err) {
+      failed(`List "${listForm.name}" not created`, err);
+      return;
+    }
     showToast(`List "${listForm.name}" created.`);
     setModalMode(null);
     setActiveTabCode(code);
@@ -784,14 +766,6 @@ export function ReferenceDataPage() {
     setIsDeletingList(true);
     try {
       await deleteList(listToDelete.id);
-      logLocalAction({
-        module: 'Reference Data',
-        action: 'Deleted',
-        subject: `List: ${listToDelete.name}`,
-        description: `Deleted reference data list "${listToDelete.name}" (${listToDelete.code}).`,
-        severity: 'warning',
-        user: 'Admin',
-      });
       showToast(`Reference list "${listToDelete.name}" deleted successfully.`);
       if (activeTabCode === listToDelete.code) {
         const remaining = activeLists.filter((l) => l.id !== listToDelete.id);
@@ -839,7 +813,7 @@ export function ReferenceDataPage() {
     setEditingAttrId(attr.id);
   };
 
-  const handleAttrSubmit = (e: React.FormEvent) => {
+  const handleAttrSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const opts =
       attrForm.type === 'select'
@@ -854,28 +828,17 @@ export function ReferenceDataPage() {
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '_')
         .replace(/(^_|_$)/g, '');
-    if (editingAttrId) {
-      updateAttribute(editingAttrId, { ...attrForm, key, options: opts });
-      logLocalAction({
-        module: 'Reference Data',
-        action: 'Updated',
-        subject: `Attribute: ${attrForm.label}`,
-        description: `Updated attribute "${attrForm.label}" on list ${activeList?.name}.`,
-        severity: 'info',
-        user: 'Admin',
-      });
-      showToast(`Attribute "${attrForm.label}" updated.`);
-    } else {
-      addAttribute(activeTabCode, { ...attrForm, key, options: opts });
-      logLocalAction({
-        module: 'Reference Data',
-        action: 'Created',
-        subject: `Attribute: ${attrForm.label}`,
-        description: `Added attribute "${attrForm.label}" to list ${activeList?.name}.`,
-        severity: 'info',
-        user: 'Admin',
-      });
-      showToast(`Attribute "${attrForm.label}" added.`);
+    try {
+      if (editingAttrId) {
+        await updateAttribute(editingAttrId, { ...attrForm, key, options: opts });
+        showToast(`Attribute "${attrForm.label}" updated.`);
+      } else {
+        await addAttribute(activeTabCode, { ...attrForm, key, options: opts });
+        showToast(`Attribute "${attrForm.label}" added.`);
+      }
+    } catch (err) {
+      failed(`Attribute "${attrForm.label}" not saved`, err);
+      return;
     }
     setAttrForm({
       key: '',
@@ -890,17 +853,13 @@ export function ReferenceDataPage() {
     setEditingAttrId(null);
   };
 
-  const handleDeleteAttribute = (attr: LovAttribute) => {
-    deleteAttribute(attr.id);
-    logLocalAction({
-      module: 'Reference Data',
-      action: 'Deleted',
-      subject: `Attribute: ${attr.label}`,
-      description: `Removed attribute "${attr.label}" from list ${activeList?.name}.`,
-      severity: 'warning',
-      user: 'Admin',
-    });
-    showToast(`Attribute "${attr.label}" removed.`);
+  const handleDeleteAttribute = async (attr: LovAttribute) => {
+    try {
+      await deleteAttribute(attr.id);
+      showToast(`Attribute "${attr.label}" removed.`);
+    } catch (err) {
+      failed(`Attribute "${attr.label}" not removed`, err);
+    }
   };
 
   // ── CSV Export ──────────────────────────────────────────────────────────
@@ -932,13 +891,12 @@ export function ReferenceDataPage() {
         toastError(`CSV import found ${result.errors.length} error(s). No items were imported.`);
         return;
       }
-      if (!(await importItems(activeTabCode, result.rows))) {
-        toastError('CSV import failed. No items were imported.');
-        return;
-      }
+      await importItems(activeTabCode, result.rows);
       showToast(`Imported ${result.rows.length} item(s).`);
     } catch (error) {
-      toastError(error instanceof Error ? error.message : 'Unable to read the CSV file.');
+      toastError(
+        `CSV import failed: ${error instanceof Error ? error.message : 'unable to read the file'}. No items were imported.`,
+      );
     } finally {
       setIsImporting(false);
     }

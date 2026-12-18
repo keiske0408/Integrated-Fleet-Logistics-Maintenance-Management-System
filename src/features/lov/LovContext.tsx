@@ -15,8 +15,14 @@ async function lovRequest<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
     headers: { 'Content-Type': 'application/json', ...init?.headers },
   });
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.error ?? 'Reference data request failed.');
+  const result = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(
+      result?.message ||
+        result?.error ||
+        `Reference data request failed (HTTP ${response.status}).`,
+    );
+  }
   return result as T;
 }
 
@@ -1080,6 +1086,7 @@ interface LovContextValue {
   getItems: (listCode: string) => LovItem[];
   getActiveItems: (listCode: string) => LovItem[];
 
+  // Every mutation rejects with the server's reason on failure and changes nothing locally.
   addList: (data: LovListFormData) => Promise<void>;
   updateList: (id: string, updates: Partial<LovList>) => Promise<void>;
   deleteList: (id: string) => Promise<void>;
@@ -1092,7 +1099,7 @@ interface LovContextValue {
   importItems: (
     listCode: string,
     items: Array<Pick<LovItem, 'code' | 'label' | 'status' | 'attrs'>>,
-  ) => Promise<boolean>;
+  ) => Promise<void>;
   updateItem: (id: string, updates: Partial<LovItemFormData>) => Promise<void>;
   deactivateItem: (id: string) => Promise<void>;
   deleteItem: (id: string, permanent?: boolean) => Promise<void>;
@@ -1203,164 +1210,107 @@ export function LovProvider({ children }: { children: React.ReactNode }) {
     [getItems],
   );
 
+  /**
+   * Writes go to the server only. A failure throws with the server's reason
+   * and leaves local state untouched, so the screen never shows a change the
+   * server did not accept.
+   */
   const request = useCallback(
-    async <T,>(path: string, method: string, body?: unknown): Promise<T | null> => {
-      try {
-        return await lovRequest<T>(path, {
-          method,
-          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        });
-      } catch (error) {
-        const message = error instanceof Error ? error.message : 'Reference data request failed.';
-        setSyncError(message);
-        return null;
+    async <T,>(path: string, method: string, body?: unknown): Promise<T> => {
+      if (!apiAvailable) {
+        throw new Error(
+          "Reference data can't be changed while the server is unreachable. Reload the page and try again.",
+        );
       }
+      return lovRequest<T>(path, {
+        method,
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
     },
-    [],
+    [apiAvailable],
   );
 
   // ── List CRUD ─────────────────────────────────────────────────────────────
 
   const addList = useCallback(
     async (data: LovListFormData) => {
-      if (apiAvailable) {
-        const list = await request<LovList>('/lists', 'POST', data);
-        if (!list) return;
-        setLists((prev) => [...prev, list]);
-        setSyncError(null);
-        return;
-      }
-      const newList: LovList = {
-        id: `lov-l-${Date.now()}`,
-        code: data.code,
-        name: data.name,
-        description: data.description,
-        isSystem: false,
-        supportsHierarchy: data.supportsHierarchy,
-        status: 'active',
-      };
-      setLists((prev) => [...prev, newList]);
+      const list = await request<LovList>('/lists', 'POST', data);
+      setLists((prev) => [...prev, list]);
     },
-    [apiAvailable, request],
+    [request],
   );
 
   const updateList = useCallback(
     async (id: string, updates: Partial<LovList>) => {
-      if (apiAvailable) {
-        const list = await request<LovList>(`/lists/${encodeURIComponent(id)}`, 'PUT', updates);
-        if (!list) return;
-        setLists((prev) => prev.map((current) => (current.id === id ? list : current)));
-        setSyncError(null);
-        return;
-      }
-      setLists((prev) => prev.map((l) => (l.id === id ? { ...l, ...updates } : l)));
+      const list = await request<LovList>(`/lists/${encodeURIComponent(id)}`, 'PUT', updates);
+      setLists((prev) => prev.map((current) => (current.id === id ? list : current)));
     },
-    [apiAvailable, request],
+    [request],
   );
 
   const deleteList = useCallback(
     async (id: string) => {
       const listToDelete = lists.find((l) => l.id === id);
-      if (apiAvailable) {
-        const res = await request(`/lists/${encodeURIComponent(id)}`, 'DELETE');
-        if (!res) return;
-      }
+      await request(`/lists/${encodeURIComponent(id)}`, 'DELETE');
       setLists((prev) => prev.filter((l) => l.id !== id));
       if (listToDelete) {
         setAttributes((prev) => prev.filter((a) => a.listCode !== listToDelete.code));
         setItems((prev) => prev.filter((i) => i.listCode !== listToDelete.code));
       }
-      setSyncError(null);
     },
-    [apiAvailable, lists, request],
+    [lists, request],
   );
 
   // ── Attribute CRUD ────────────────────────────────────────────────────────
 
   const addAttribute = useCallback(
     async (listCode: string, attr: Omit<LovAttribute, 'id' | 'listCode'>) => {
-      if (apiAvailable) {
-        const saved = await request<Omit<LovAttribute, 'listCode'>>(
-          `/lists/${encodeURIComponent(listCode)}/attributes`,
-          'POST',
-          attr,
-        );
-        if (!saved) return;
-        setAttributes((prev) => [...prev, { ...saved, listCode }]);
-        setSyncError(null);
-        return;
-      }
-      const newAttr: LovAttribute = {
-        ...attr,
-        id: `lov-a-${Date.now()}`,
-        listCode,
-      };
-      setAttributes((prev) => [...prev, newAttr]);
+      const saved = await request<Omit<LovAttribute, 'listCode'>>(
+        `/lists/${encodeURIComponent(listCode)}/attributes`,
+        'POST',
+        attr,
+      );
+      setAttributes((prev) => [...prev, { ...saved, listCode }]);
     },
-    [apiAvailable, request],
+    [request],
   );
 
   const updateAttribute = useCallback(
     async (id: string, updates: Partial<LovAttribute>) => {
-      if (apiAvailable) {
-        const saved = await request<Omit<LovAttribute, 'listCode'>>(
-          `/attributes/${encodeURIComponent(id)}`,
-          'PUT',
-          updates,
-        );
-        if (!saved) return;
-        setAttributes((prev) =>
-          prev.map((attribute) =>
-            attribute.id === id ? { ...saved, listCode: attribute.listCode } : attribute,
-          ),
-        );
-        setSyncError(null);
-        return;
-      }
-      setAttributes((prev) => prev.map((a) => (a.id === id ? { ...a, ...updates } : a)));
+      const saved = await request<Omit<LovAttribute, 'listCode'>>(
+        `/attributes/${encodeURIComponent(id)}`,
+        'PUT',
+        updates,
+      );
+      setAttributes((prev) =>
+        prev.map((attribute) =>
+          attribute.id === id ? { ...saved, listCode: attribute.listCode } : attribute,
+        ),
+      );
     },
-    [apiAvailable, request],
+    [request],
   );
 
   const deleteAttribute = useCallback(
     async (id: string) => {
-      if (apiAvailable && !(await request(`/attributes/${encodeURIComponent(id)}`, 'DELETE')))
-        return;
+      await request(`/attributes/${encodeURIComponent(id)}`, 'DELETE');
       setAttributes((prev) => prev.filter((a) => a.id !== id));
-      setSyncError(null);
     },
-    [apiAvailable, request],
+    [request],
   );
 
   // ── Item CRUD ─────────────────────────────────────────────────────────────
 
   const addItem = useCallback(
     async (listCode: string, data: LovItemFormData) => {
-      if (apiAvailable) {
-        const saved = await request<Omit<LovItem, 'listCode'>>(
-          `/lists/${encodeURIComponent(listCode)}/items`,
-          'POST',
-          data,
-        );
-        if (!saved) return;
-        setItems((prev) => [...prev, { ...saved, listCode }]);
-        setSyncError(null);
-        return;
-      }
-      const newItem: LovItem = {
-        id: `lov-i-${Date.now()}`,
-        listCode,
-        parentId: null,
-        code: data.code,
-        label: data.label,
-        sortOrder: 0,
-        status: data.status,
-        attrs: data.attrs,
-        approvalUserId: data.approvalUserId ?? null,
-      };
-      setItems((prev) => [...prev, newItem]);
+      const saved = await request<Omit<LovItem, 'listCode'>>(
+        `/lists/${encodeURIComponent(listCode)}/items`,
+        'POST',
+        data,
+      );
+      setItems((prev) => [...prev, { ...saved, listCode }]);
     },
-    [apiAvailable, request],
+    [request],
   );
 
   const importItems = useCallback(
@@ -1368,14 +1318,9 @@ export function LovProvider({ children }: { children: React.ReactNode }) {
       listCode: string,
       items: Array<Pick<LovItem, 'code' | 'label' | 'status' | 'attrs'>>,
     ) => {
-      if (!apiAvailable) {
-        setSyncError('CSV import requires the reference data API to be available.');
-        return false;
-      }
       const result = await request<{
         items: Array<Omit<LovItem, 'listCode'>>;
       }>(`/lists/${encodeURIComponent(listCode)}/items/import`, 'POST', { items });
-      if (!result) return false;
 
       setItems((previous) => {
         const importedByCode = new Map(result.items.map((item) => [item.code, item]));
@@ -1392,83 +1337,42 @@ export function LovProvider({ children }: { children: React.ReactNode }) {
             .map((item) => ({ ...item, listCode })),
         ];
       });
-      setSyncError(null);
-      return true;
     },
-    [apiAvailable, request],
+    [request],
   );
 
   const updateItem = useCallback(
     async (id: string, updates: Partial<LovItemFormData>) => {
-      if (apiAvailable) {
-        const saved = await request<Omit<LovItem, 'listCode'>>(
-          `/items/${encodeURIComponent(id)}`,
-          'PUT',
-          updates,
-        );
-        if (!saved) return;
-        const existing = items.find((item) => item.id === id);
-        setItems((prev) =>
-          prev.map((item) =>
-            item.id === id ? { ...saved, listCode: existing?.listCode ?? item.listCode } : item,
-          ),
-        );
-        setSyncError(null);
-        return;
-      }
+      const saved = await request<Omit<LovItem, 'listCode'>>(
+        `/items/${encodeURIComponent(id)}`,
+        'PUT',
+        updates,
+      );
       setItems((prev) =>
-        prev.map((item) => {
-          if (item.id !== id) return item;
-          return {
-            ...item,
-            ...(updates.code !== undefined && { code: updates.code }),
-            ...(updates.label !== undefined && { label: updates.label }),
-            ...(updates.status !== undefined && { status: updates.status }),
-            ...(updates.attrs !== undefined && { attrs: updates.attrs }),
-            ...(updates.approvalUserId !== undefined && { approvalUserId: updates.approvalUserId }),
-          };
-        }),
+        prev.map((item) => (item.id === id ? { ...saved, listCode: item.listCode } : item)),
       );
     },
-    [apiAvailable, items, request],
+    [request],
   );
 
   const deactivateItem = useCallback(
     async (id: string) => {
-      if (apiAvailable) {
-        if (!(await request(`/items/${encodeURIComponent(id)}`, 'DELETE'))) return;
-        setItems((prev) =>
-          prev.map((item) => (item.id === id ? { ...item, status: 'inactive' } : item)),
-        );
-        setSyncError(null);
-        return;
-      }
+      await request(`/items/${encodeURIComponent(id)}`, 'DELETE');
       setItems((prev) =>
         prev.map((item) =>
           item.id === id ? { ...item, status: 'inactive' as LovItemStatus } : item,
         ),
       );
     },
-    [apiAvailable, request],
+    [request],
   );
 
   const deleteItem = useCallback(
     async (id: string, permanent: boolean = true) => {
-      if (apiAvailable) {
-        const url = permanent
-          ? `/items/${encodeURIComponent(id)}?permanent=true`
-          : `/items/${encodeURIComponent(id)}`;
-        if (!(await request(url, 'DELETE'))) return;
-        if (permanent) {
-          setItems((prev) => prev.filter((item) => item.id !== id));
-        } else {
-          setItems((prev) =>
-            prev.map((item) => (item.id === id ? { ...item, status: 'inactive' } : item)),
-          );
-        }
-        setSyncError(null);
-        return;
-      }
+      const url = permanent
+        ? `/items/${encodeURIComponent(id)}?permanent=true`
+        : `/items/${encodeURIComponent(id)}`;
+      await request(url, 'DELETE');
       if (permanent) {
         setItems((prev) => prev.filter((item) => item.id !== id));
       } else {
@@ -1479,7 +1383,7 @@ export function LovProvider({ children }: { children: React.ReactNode }) {
         );
       }
     },
-    [apiAvailable, request],
+    [request],
   );
 
   return (
