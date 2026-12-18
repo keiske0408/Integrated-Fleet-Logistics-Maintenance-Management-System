@@ -58,6 +58,7 @@ import { moveFieldWithinSections } from './reorder';
 import { parseFormDefinitionImport } from './importSchema';
 import { diffFormDefinitions, diffFormWorkflows } from './versionDiff';
 import { resolveDraftSaveRequest } from './draftPersistence';
+import { useFormsDirectory } from './useFormsDirectory';
 import { createEditorHistory, editorHistoryReducer, historyShortcut } from './editorHistory';
 import { FieldPaletteSidebar, PALETTE, PALETTE_META } from './components/FieldPaletteSidebar';
 import {
@@ -340,428 +341,6 @@ export function FormBuilderPage() {
       ? `/form-builder/forms/${encodeURIComponent(activeFormKey)}`
       : '/form-builder';
 
-  const [availableForms, setAvailableForms] = useState<FormDirectoryItem[]>([]);
-  const [formsDirectoryOpen, setFormsDirectoryOpen] = useState(false);
-  const [formsDirectorySearch, setFormsDirectorySearch] = useState('');
-  const [formsDirectoryFilter, setFormsDirectoryFilter] = useState<'all' | 'published' | 'draft'>(
-    'all',
-  );
-  const [formsDirectorySort, setFormsDirectorySort] = useState<
-    'name-asc' | 'name-desc' | 'versions'
-  >('name-asc');
-  const [formToDelete, setFormToDelete] = useState<FormDirectoryItem | null>(null);
-  const [isDeletingForm, setIsDeletingForm] = useState(false);
-  const [newFormModalOpen, setNewFormModalOpen] = useState(false);
-  const [newFormTitle, setNewFormTitle] = useState('');
-  const [newFormKey, setNewFormKey] = useState('');
-  const [newFormVersionName, setNewFormVersionName] = useState('');
-  const [newFormTemplate, setNewFormTemplate] = useState<'blank' | 'inspection' | 'tsrf'>('blank');
-  const [isCreatingForm, setIsCreatingForm] = useState(false);
-  const [isKeyManuallyEdited, setIsKeyManuallyEdited] = useState(false);
-
-  const loadAvailableForms = useCallback(async () => {
-    try {
-      const response = await apiFetch('/api/forms');
-      if (response.ok) {
-        const data = await response.json();
-        if (Array.isArray(data)) {
-          setAvailableForms(data);
-        }
-      }
-    } catch {
-      // silently ignore fallback
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadAvailableForms();
-  }, [loadAvailableForms]);
-
-  const deleteForm = async () => {
-    if (!formToDelete) return;
-    if (formToDelete.key === 'tsrf') {
-      toastWarning('The TSRF template is a core system form and cannot be deleted.');
-      setFormToDelete(null);
-      return;
-    }
-    setIsDeletingForm(true);
-    try {
-      const response = await apiFetch(
-        `/api/forms/${encodeURIComponent(formToDelete.id || formToDelete.key)}`,
-        {
-          method: 'DELETE',
-        },
-      );
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        toastError(data.error || 'Failed to delete form template.');
-        return;
-      }
-      toastSuccess(`Form "${formToDelete.name}" deleted successfully.`);
-      const deletedKey = formToDelete.key;
-      setFormToDelete(null);
-      await loadAvailableForms();
-      if (deletedKey === activeFormKey) {
-        navigate('/form-builder');
-      }
-    } catch (error) {
-      toastError((error as Error).message || 'Failed to delete form template.');
-    } finally {
-      setIsDeletingForm(false);
-    }
-  };
-
-  const allFormsList = React.useMemo(() => {
-    const list = [...availableForms];
-    if (!list.some((f) => f.key === 'tsrf')) {
-      list.unshift({
-        id: 'tsrf-def',
-        key: 'tsrf',
-        name: 'Transportation Service Request Form',
-        versionCount: 1,
-        publishedVersion: 1,
-        publishedVersionName: 'Standard',
-        hasDraft: false,
-        latestVersion: 1,
-      });
-    }
-    return list;
-  }, [availableForms]);
-
-  const formsDirectoryCounts = React.useMemo(() => {
-    const total = allFormsList.length;
-    const published = allFormsList.filter((f) => Boolean(f.publishedVersion)).length;
-    const draft = allFormsList.filter((f) => !f.publishedVersion).length;
-    return { total, published, draft };
-  }, [allFormsList]);
-
-  const filteredFormsDirectory = React.useMemo(() => {
-    let list = [...allFormsList];
-
-    // Status filter
-    if (formsDirectoryFilter === 'published') {
-      list = list.filter((f) => Boolean(f.publishedVersion));
-    } else if (formsDirectoryFilter === 'draft') {
-      list = list.filter((f) => !f.publishedVersion);
-    }
-
-    // Text search filter
-    if (formsDirectorySearch.trim()) {
-      const q = formsDirectorySearch.toLowerCase();
-      list = list.filter(
-        (f) =>
-          f.name.toLowerCase().includes(q) ||
-          f.key.toLowerCase().includes(q) ||
-          (f.publishedVersionName && f.publishedVersionName.toLowerCase().includes(q)),
-      );
-    }
-
-    // Sorting
-    if (formsDirectorySort === 'name-desc') {
-      list.sort((a, b) => b.name.localeCompare(a.name));
-    } else if (formsDirectorySort === 'versions') {
-      list.sort((a, b) => b.versionCount - a.versionCount);
-    } else {
-      list.sort((a, b) => {
-        if (a.key === 'tsrf') return -1;
-        if (b.key === 'tsrf') return 1;
-        const isTestA = a.key.startsWith('test-form-') || a.key.startsWith('invalid-form-');
-        const isTestB = b.key.startsWith('test-form-') || b.key.startsWith('invalid-form-');
-        if (isTestA !== isTestB) return isTestA ? 1 : -1;
-        return a.name.localeCompare(b.name);
-      });
-    }
-
-    return list;
-  }, [allFormsList, formsDirectoryFilter, formsDirectorySearch, formsDirectorySort]);
-
-  const switchForm = (targetKey: string) => {
-    if (targetKey === activeFormKey) {
-      setFormsDirectoryOpen(false);
-      return;
-    }
-    if (saving || editRevision > savedRevisionRef.current) {
-      toastWarning('Save current changes before switching forms.');
-      return;
-    }
-    setFormsDirectoryOpen(false);
-    const targetPath =
-      targetKey === 'tsrf'
-        ? '/form-builder'
-        : `/form-builder/forms/${encodeURIComponent(targetKey)}`;
-    navigate(targetPath);
-  };
-
-  const handleTitleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const val = e.target.value;
-    setNewFormTitle(val);
-    if (!isKeyManuallyEdited) {
-      const slug = val
-        .toLowerCase()
-        .trim()
-        .replace(/[^a-z0-9]+/g, '_')
-        .replace(/^_+|_+$/g, '');
-      setNewFormKey(slug);
-    }
-  };
-
-  const handleCreateNewForm = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    const title = newFormTitle.trim();
-    const key = newFormKey
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9_-]/g, '_');
-    if (!title) {
-      toastWarning('Please enter a form name.');
-      return;
-    }
-    if (!key) {
-      toastWarning('Please enter a valid form key (identifier).');
-      return;
-    }
-
-    setIsCreatingForm(true);
-    try {
-      let initialSchema: FormDefinition;
-      let initialWorkflow: FormWorkflow;
-
-      if (newFormTemplate === 'tsrf') {
-        initialSchema = {
-          ...structuredClone(TSRF_V1),
-          key,
-          name: title,
-          version: 1,
-          versionName: newFormVersionName.trim() || 'v1 Initial Release',
-          status: 'draft',
-        };
-        initialWorkflow = structuredClone(TSRF_WORKFLOW);
-      } else if (newFormTemplate === 'inspection') {
-        initialSchema = {
-          key,
-          name: title,
-          version: 1,
-          versionName: newFormVersionName.trim() || 'v1 Initial Release',
-          status: 'draft',
-          sections: [
-            {
-              id: 'sec-vehicle',
-              title: 'Vehicle & Inspection Information',
-              description: 'Select the fleet vehicle and record the initial reading.',
-              fields: [
-                {
-                  id: `field-${Date.now()}-1`,
-                  key: 'assignedVehicleId',
-                  type: 'entity_lookup',
-                  label: 'Vehicle Plate Number',
-                  section: 'sec-vehicle',
-                  required: true,
-                  dataSource: {
-                    kind: 'entity',
-                    entity: 'vehicles',
-                    valueField: 'id',
-                    labelField: 'plateNumber',
-                  },
-                  width: 'half',
-                },
-                {
-                  id: `field-${Date.now()}-2`,
-                  key: 'odometerReading',
-                  type: 'number',
-                  label: 'Current Odometer (KM)',
-                  section: 'sec-vehicle',
-                  required: true,
-                  placeholder: 'e.g. 52000',
-                  width: 'half',
-                },
-              ],
-            },
-            {
-              id: 'sec-checklist',
-              title: 'Roadworthiness Checklist',
-              description: 'Confirm physical checks before vehicle departure.',
-              fields: [
-                {
-                  id: `field-${Date.now()}-3`,
-                  key: 'brakesCheck',
-                  type: 'checkbox',
-                  label: 'Brakes & parking brake working properly',
-                  section: 'sec-checklist',
-                  required: true,
-                  width: 'half',
-                },
-                {
-                  id: `field-${Date.now()}-4`,
-                  key: 'tiresCheck',
-                  type: 'checkbox',
-                  label: 'Tires pressure and condition inspected',
-                  section: 'sec-checklist',
-                  required: true,
-                  width: 'half',
-                },
-                {
-                  id: `field-${Date.now()}-5`,
-                  key: 'lightsCheck',
-                  type: 'checkbox',
-                  label: 'All headlights, signals and hazards working',
-                  section: 'sec-checklist',
-                  required: true,
-                  width: 'half',
-                },
-                {
-                  id: `field-${Date.now()}-6`,
-                  key: 'fluidsCheck',
-                  type: 'checkbox',
-                  label: 'Engine oil, coolant, and brake fluid checked',
-                  section: 'sec-checklist',
-                  required: true,
-                  width: 'half',
-                },
-                {
-                  id: `field-${Date.now()}-7`,
-                  key: 'remarks',
-                  type: 'textarea',
-                  label: 'Inspector Remarks / Notes',
-                  section: 'sec-checklist',
-                  placeholder: 'Optional notes on vehicle condition or remarks...',
-                  width: 'full',
-                },
-              ],
-            },
-          ],
-        };
-        initialWorkflow = {
-          initialStage: 'submitted',
-          stages: [
-            { id: 'draft', label: 'Draft', statusCategory: 'draft' },
-            { id: 'submitted', label: 'Submitted', statusCategory: 'in_review' },
-            { id: 'approved', label: 'Approved', statusCategory: 'approved' },
-            { id: 'completed', label: 'Completed', statusCategory: 'completed' },
-          ],
-          transitions: [
-            {
-              from: 'draft',
-              to: 'submitted',
-              roles: ['driver', 'department_requester', 'admin'],
-              action: 'Submit',
-            },
-            {
-              from: 'submitted',
-              to: 'approved',
-              roles: ['fleet_manager', 'admin'],
-              action: 'Approve',
-            },
-            {
-              from: 'approved',
-              to: 'completed',
-              roles: ['logistics_officer', 'fleet_manager', 'admin'],
-              action: 'Complete',
-            },
-          ],
-          cutoff: {
-            time: '16:00',
-            timezone: 'Asia/Manila',
-            latePolicy: 'flag',
-          },
-        };
-      } else {
-        // Blank starter
-        initialSchema = {
-          key,
-          name: title,
-          version: 1,
-          versionName: newFormVersionName.trim() || 'v1 Initial Release',
-          status: 'draft',
-          sections: [
-            {
-              id: 'sec-general',
-              title: 'General Information',
-              description: 'Initial intake fields for this form.',
-              fields: [
-                {
-                  id: `field-${Date.now()}-1`,
-                  key: 'title',
-                  type: 'text',
-                  label: 'Form Title / Subject',
-                  section: 'sec-general',
-                  required: true,
-                  placeholder: 'Enter subject or title...',
-                  width: 'full',
-                },
-              ],
-            },
-          ],
-        };
-        initialWorkflow = {
-          initialStage: 'submitted',
-          stages: [
-            { id: 'draft', label: 'Draft', statusCategory: 'draft' },
-            { id: 'submitted', label: 'Submitted', statusCategory: 'in_review' },
-            { id: 'approved', label: 'Approved', statusCategory: 'approved' },
-            { id: 'completed', label: 'Completed', statusCategory: 'completed' },
-          ],
-          transitions: [
-            {
-              from: 'draft',
-              to: 'submitted',
-              roles: ['department_requester', 'admin'],
-              action: 'Submit',
-            },
-            {
-              from: 'submitted',
-              to: 'approved',
-              roles: ['approver', 'admin'],
-              action: 'Approve',
-            },
-            {
-              from: 'approved',
-              to: 'completed',
-              roles: ['logistics_officer', 'admin'],
-              action: 'Complete',
-            },
-          ],
-          cutoff: {
-            time: '16:00',
-            timezone: 'Asia/Manila',
-            latePolicy: 'flag',
-          },
-        };
-      }
-
-      const response = await apiFetch('/api/forms', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          key,
-          name: title,
-          versionName: initialSchema.versionName,
-          schema: initialSchema,
-          workflow: initialWorkflow,
-        }),
-      });
-
-      const result = await response.json();
-      if (!response.ok) {
-        throw new Error(result.error ?? 'Failed to create new form.');
-      }
-
-      toastSuccess(`Form "${title}" created successfully!`);
-      setNewFormModalOpen(false);
-      setFormsDirectoryOpen(false);
-      setNewFormTitle('');
-      setNewFormKey('');
-      setNewFormVersionName('');
-      setIsKeyManuallyEdited(false);
-
-      await loadAvailableForms();
-      navigate(`/form-builder/forms/${encodeURIComponent(key)}`);
-    } catch (error) {
-      toastError(error instanceof Error ? error.message : 'Unable to create form.');
-    } finally {
-      setIsCreatingForm(false);
-    }
-  };
-
   const [editorHistory, dispatchEditorHistory] = useReducer(
     editorHistoryReducer,
     {
@@ -886,6 +465,44 @@ export function FormBuilderPage() {
   const [isUpdatingFormName, setIsUpdatingFormName] = useState(false);
   const [isUpdatingVersionName, setIsUpdatingVersionName] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  const {
+    availableForms,
+    loadAvailableForms,
+    allFormsList,
+    formsDirectoryCounts,
+    filteredFormsDirectory,
+    formsDirectoryOpen,
+    setFormsDirectoryOpen,
+    formsDirectorySearch,
+    setFormsDirectorySearch,
+    formsDirectoryFilter,
+    setFormsDirectoryFilter,
+    formsDirectorySort,
+    setFormsDirectorySort,
+    switchForm,
+    formToDelete,
+    setFormToDelete,
+    deleteForm,
+    isDeletingForm,
+    newFormModalOpen,
+    setNewFormModalOpen,
+    openNewFormModal,
+    newFormTitle,
+    newFormKey,
+    setNewFormKey,
+    newFormVersionName,
+    setNewFormVersionName,
+    newFormTemplate,
+    setNewFormTemplate,
+    setIsKeyManuallyEdited,
+    handleTitleChange,
+    handleCreateNewForm,
+    isCreatingForm,
+  } = useFormsDirectory({
+    activeFormKey,
+    hasUnsavedWork: () => saving || editRevision > savedRevisionRef.current,
+  });
   const saveInFlightRef = useRef(false);
   const importInputRef = useRef<HTMLInputElement>(null);
   const [permissionRole, setPermissionRole] = useState(() => routeRole || 'department_requester');
@@ -2247,13 +1864,7 @@ export function FormBuilderPage() {
         <Button
           type="button"
           size="sm"
-          onClick={() => {
-            setNewFormTitle('');
-            setNewFormKey('');
-            setNewFormVersionName('');
-            setIsKeyManuallyEdited(false);
-            setNewFormModalOpen(true);
-          }}
+          onClick={openNewFormModal}
           className="h-8 gap-1.5 px-3 text-xs font-semibold shadow-sm bg-primary text-primary-foreground hover:bg-primary/90"
         >
           <Plus className="h-3.5 w-3.5" />
@@ -2605,14 +2216,7 @@ export function FormBuilderPage() {
         filteredFormsDirectory={filteredFormsDirectory}
         allFormsListLength={allFormsList.length}
         onSwitchForm={switchForm}
-        onOpenNewFormModal={() => {
-          setFormsDirectoryOpen(false);
-          setNewFormTitle('');
-          setNewFormKey('');
-          setNewFormVersionName('');
-          setIsKeyManuallyEdited(false);
-          setNewFormModalOpen(true);
-        }}
+        onOpenNewFormModal={openNewFormModal}
         formToDelete={formToDelete}
         setFormToDelete={setFormToDelete}
         onConfirmDeleteForm={() => void deleteForm()}
