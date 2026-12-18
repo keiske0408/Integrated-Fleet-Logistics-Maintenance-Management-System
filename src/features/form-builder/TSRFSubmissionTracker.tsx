@@ -191,6 +191,7 @@ export function TSRFSubmissionTracker({
   const searchQuery = searchParams.get('search') ?? '';
   const statusFilter = searchParams.get('status') ?? 'all';
   const slaFilter = searchParams.get('sla') ?? 'all';
+  const assignedFilter = searchParams.get('assigned') === 'me' ? 'me' : 'all';
   const versionFilter = searchParams.get('formVersionId') ?? '';
   const currentPage = Math.max(1, Number(searchParams.get('page')) || 1);
   const pageSize = Math.min(100, Math.max(1, Number(searchParams.get('pageSize')) || 10));
@@ -207,6 +208,7 @@ export function TSRFSubmissionTracker({
     dispatched: 0,
     rejected: 0,
     late: 0,
+    awaitingMe: undefined as number | undefined,
   });
   const totalCount = summary.all || summary.total;
   const stats = {
@@ -252,6 +254,7 @@ export function TSRFSubmissionTracker({
     search: searchQuery,
     status: statusFilter,
     sla: slaFilter,
+    assigned: assignedFilter,
     page: String(currentPage),
     pageSize: String(pageSize),
   });
@@ -297,6 +300,7 @@ export function TSRFSubmissionTracker({
             dispatched: 0,
             rejected: 0,
             late: 0,
+            awaitingMe: undefined,
           });
           setError(cause instanceof Error ? cause.message : 'Unable to load TSRF requests.');
         }
@@ -318,7 +322,11 @@ export function TSRFSubmissionTracker({
   const paginatedSubmissions = submissions;
 
   const isFiltered =
-    searchQuery !== '' || statusFilter !== 'all' || versionFilter !== '' || slaFilter !== 'all';
+    searchQuery !== '' ||
+    statusFilter !== 'all' ||
+    versionFilter !== '' ||
+    slaFilter !== 'all' ||
+    assignedFilter !== 'all';
 
   const resetFilters = () => {
     setSearchParams({});
@@ -474,8 +482,8 @@ export function TSRFSubmissionTracker({
               <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input
                 type="text"
-                placeholder="Search by request reference..."
-                aria-label="Search requests by reference"
+                placeholder="Search by reference, requester or department…"
+                aria-label="Search requests by reference, requester or department"
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
                 className="h-9 pl-9 text-xs"
@@ -567,6 +575,29 @@ export function TSRFSubmissionTracker({
 
           {/* Status Filter Chips */}
           <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-border/40 text-xs">
+            <button
+              type="button"
+              aria-pressed={assignedFilter === 'me'}
+              onClick={() => updateFilter('assigned', assignedFilter === 'me' ? '' : 'me')}
+              className={`mr-2 inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                assignedFilter === 'me'
+                  ? 'border-primary bg-primary text-primary-foreground shadow-xs'
+                  : 'border-primary/40 bg-primary/5 text-primary hover:bg-primary/10'
+              }`}
+            >
+              <span>Awaiting my action</span>
+              {summary.awaitingMe !== undefined && (
+                <span
+                  className={`rounded-full px-1.5 text-[10px] ${
+                    assignedFilter === 'me'
+                      ? 'bg-primary-foreground/20 text-primary-foreground'
+                      : 'bg-background text-primary'
+                  }`}
+                >
+                  {summary.awaitingMe}
+                </span>
+              )}
+            </button>
             <span className="text-[11px] text-muted-foreground font-medium mr-1">Status:</span>
             {(
               [
