@@ -416,7 +416,6 @@ export function TSRFDetailView({ id: propId }: { id?: string }) {
   const { currentUser } = useAuth();
   const { success: toastSuccess, error: toastError } = useToast();
   const submissionId = propId || params.id;
-  const requestedEdit = searchParams.get('edit') === 'true';
   const formKey = params.formKey ?? 'tsrf';
   const registerPath =
     formKey === 'tsrf' ? '/tsrf' : `/forms/${encodeURIComponent(formKey)}/submissions`;
@@ -465,18 +464,15 @@ export function TSRFDetailView({ id: propId }: { id?: string }) {
   );
   const isAdmin = currentUser?.role === 'system_admin' || currentUser?.role === 'admin';
   const resubmitStage = detail?.resubmitStage ?? 'submitted';
-  const canEditReturned = Boolean(
-    detail &&
-    isReturned &&
-    (isOwner || isAdmin || currentUser?.role === 'department_requester') &&
-    resubmitStage,
-  );
+  // Only the requester who owns it (or an admin) may revise a returned request;
+  // the role alone is not enough, and ?edit=true grants nothing by itself.
+  const canEditReturned = Boolean(detail && isReturned && (isOwner || isAdmin) && resubmitStage);
 
   useEffect(() => {
-    if (canEditReturned || requestedEdit) {
+    if (canEditReturned) {
       setEditing(true);
     }
-  }, [canEditReturned, requestedEdit]);
+  }, [canEditReturned]);
 
   // The banner quotes the comment from the event that put the request in its current state,
   // so a returned request shows the return reason, not an older rejection or a generic line.
@@ -528,7 +524,11 @@ export function TSRFDetailView({ id: propId }: { id?: string }) {
           transitionResponse,
           'Unable to resubmit the request.',
         );
-        throw new Error(`Changes were saved, but resubmission failed: ${message}`);
+        // The edits are stored; reload so a retry only needs to resend the resubmission.
+        await loadData();
+        throw new Error(
+          `Your changes were saved, but the request was not resubmitted: ${message} Press Resubmit to try again.`,
+        );
       }
 
       toastSuccess(`Request ${detail.submissionNumber} resubmitted successfully.`);
