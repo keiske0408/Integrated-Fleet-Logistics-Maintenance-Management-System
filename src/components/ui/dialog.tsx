@@ -222,5 +222,3 @@ export {
   DialogFooter as ModalFooter,
 };
 export type ModalProps = DialogProps;
-
-export * from './confirm-dialog';

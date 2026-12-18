@@ -10,25 +10,40 @@ export interface FieldRendererProps {
   value: FormValues[string];
   onChange: (value: FormValues[string]) => void;
   disabled?: boolean;
+  /** Set once the field's error is shown to the user. */
+  invalid?: boolean;
+  /** Id of the element holding the field's error message. */
+  describedBy?: string;
 }
+
+/** Accessibility state shared by every control that renders a field value. */
+const ariaState = ({ invalid, describedBy }: FieldRendererProps) => ({
+  'aria-invalid': invalid || undefined,
+  'aria-describedby': describedBy,
+});
 
 type FieldRenderer = (props: FieldRendererProps) => React.ReactNode;
 
-const renderInput = ({ field, value, onChange, disabled }: FieldRendererProps, type: string) => (
-  <Input
-    id={field.key}
-    type={type}
-    value={typeof value === 'string' || typeof value === 'number' ? value : ''}
-    placeholder={field.placeholder}
-    required={field.required}
-    disabled={disabled}
-    onChange={(event) =>
-      onChange(type === 'number' ? Number(event.target.value) : event.target.value)
-    }
-  />
-);
+const renderInput = (props: FieldRendererProps, type: string) => {
+  const { field, value, onChange, disabled } = props;
+  return (
+    <Input
+      id={field.key}
+      {...ariaState(props)}
+      type={type}
+      value={typeof value === 'string' || typeof value === 'number' ? value : ''}
+      placeholder={field.placeholder}
+      required={field.required}
+      disabled={disabled}
+      onChange={(event) =>
+        onChange(type === 'number' ? Number(event.target.value) : event.target.value)
+      }
+    />
+  );
+};
 
-function DateFieldRenderer({ field, value, onChange, disabled }: FieldRendererProps) {
+function DateFieldRenderer(props: FieldRendererProps) {
+  const { field, value, onChange, disabled } = props;
   const inputRef = useRef<HTMLInputElement>(null);
   const strValue = typeof value === 'string' ? value : '';
 
@@ -46,6 +61,7 @@ function DateFieldRenderer({ field, value, onChange, disabled }: FieldRendererPr
       <Input
         ref={inputRef}
         id={field.key}
+        {...ariaState(props)}
         type="date"
         value={strValue}
         required={field.required}
@@ -61,7 +77,8 @@ function DateFieldRenderer({ field, value, onChange, disabled }: FieldRendererPr
   );
 }
 
-function TimeFieldRenderer({ field, value, onChange, disabled }: FieldRendererProps) {
+function TimeFieldRenderer(props: FieldRendererProps) {
+  const { field, value, onChange, disabled } = props;
   const inputRef = useRef<HTMLInputElement>(null);
   const strValue = typeof value === 'string' ? value : '';
 
@@ -105,6 +122,7 @@ function TimeFieldRenderer({ field, value, onChange, disabled }: FieldRendererPr
       <Input
         ref={inputRef}
         id={field.key}
+        {...ariaState(props)}
         type="time"
         value={to24h(strValue)}
         required={field.required}
@@ -120,7 +138,8 @@ function TimeFieldRenderer({ field, value, onChange, disabled }: FieldRendererPr
   );
 }
 
-function SignatureFieldRenderer({ field, value, onChange, disabled }: FieldRendererProps) {
+function SignatureFieldRenderer(props: FieldRendererProps) {
+  const { field, value, onChange, disabled } = props;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const drawingRef = useRef(false);
   const strValue = typeof value === 'string' ? value : '';
@@ -222,6 +241,7 @@ function SignatureFieldRenderer({ field, value, onChange, disabled }: FieldRende
       {typedMode ? (
         <Input
           id={field.key}
+          {...ariaState(props)}
           value={isImage ? '' : strValue}
           required={field.required}
           placeholder="Type full name to sign"
@@ -240,6 +260,7 @@ function SignatureFieldRenderer({ field, value, onChange, disabled }: FieldRende
             onPointerLeave={finishDrawing}
             className="w-full h-24 rounded-md border border-input bg-white touch-none cursor-crosshair"
             aria-label={`${field.label} signature pad`}
+            {...ariaState(props)}
           />
           {isImage && (
             <p className="text-[10px] text-emerald-600 dark:text-emerald-400">Signature captured</p>
@@ -255,34 +276,43 @@ export const fieldRegistry: Record<FieldType, FieldRenderer> = {
   number: (props) => renderInput(props, 'number'),
   date: (props) => <DateFieldRenderer {...props} />,
   time: (props) => <TimeFieldRenderer {...props} />,
-  textarea: ({ field, value, onChange, disabled }) => (
-    <textarea
-      id={field.key}
-      value={typeof value === 'string' || typeof value === 'number' ? value : ''}
-      placeholder={field.placeholder}
-      required={field.required}
-      disabled={disabled}
-      onChange={(event) => onChange(event.target.value)}
-      className="min-h-24 w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-    />
-  ),
-  select: ({ field, value, onChange, disabled }) => (
-    <Select
-      id={field.key}
-      value={typeof value === 'string' || typeof value === 'number' ? value : ''}
-      required={field.required}
-      disabled={disabled}
-      onChange={(event) => onChange(event.target.value)}
-    >
-      <option value="">Select {field.label.toLowerCase()}</option>
-      {(field.options ?? []).map((option) => (
-        <option key={option.value} value={option.value}>
-          {option.label}
-        </option>
-      ))}
-    </Select>
-  ),
-  radio: ({ field, value, onChange, disabled }) => {
+  textarea: (props) => {
+    const { field, value, onChange, disabled } = props;
+    return (
+      <textarea
+        id={field.key}
+        {...ariaState(props)}
+        value={typeof value === 'string' || typeof value === 'number' ? value : ''}
+        placeholder={field.placeholder}
+        required={field.required}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.value)}
+        className="min-h-24 w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring aria-[invalid=true]:border-destructive"
+      />
+    );
+  },
+  select: (props) => {
+    const { field, value, onChange, disabled } = props;
+    return (
+      <Select
+        id={field.key}
+        {...ariaState(props)}
+        value={typeof value === 'string' || typeof value === 'number' ? value : ''}
+        required={field.required}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.value)}
+      >
+        <option value="">Select {field.label.toLowerCase()}</option>
+        {(field.options ?? []).map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </Select>
+    );
+  },
+  radio: (props) => {
+    const { field, value, onChange, disabled } = props;
     const selected = typeof value === 'string' || typeof value === 'number' ? String(value) : '';
     const isVertical = field.choiceLayout === 'vertical';
     return (
@@ -290,6 +320,7 @@ export const fieldRegistry: Record<FieldType, FieldRenderer> = {
         id={field.key}
         role="radiogroup"
         aria-label={field.label}
+        {...ariaState(props)}
         className={isVertical ? 'flex flex-col gap-2' : 'flex flex-wrap gap-2'}
       >
         {(field.options ?? []).map((option) => {
@@ -323,51 +354,63 @@ export const fieldRegistry: Record<FieldType, FieldRenderer> = {
     );
   },
   signature: (props) => <SignatureFieldRenderer {...props} />,
-  lookup: ({ field, value, onChange, disabled }) => (
-    <Select
-      id={field.key}
-      value={typeof value === 'string' || typeof value === 'number' ? value : ''}
-      required={field.required}
-      disabled={disabled}
-      onChange={(event) => onChange(event.target.value)}
-    >
-      <option value="">Select {field.label.toLowerCase()}</option>
-      {(field.options ?? []).map((option) => (
-        <option key={option.value} value={option.value}>
-          {option.label}
-        </option>
-      ))}
-    </Select>
-  ),
-  entity_lookup: ({ field, value, onChange, disabled }) => (
-    <Select
-      id={field.key}
-      value={typeof value === 'string' || typeof value === 'number' ? value : ''}
-      required={field.required}
-      disabled={disabled}
-      onChange={(event) => onChange(event.target.value)}
-    >
-      <option value="">Select {field.label.toLowerCase()}</option>
-      {(field.options ?? []).map((option) => (
-        <option key={option.value} value={option.value}>
-          {option.label}
-        </option>
-      ))}
-    </Select>
-  ),
-  checkbox: ({ field, value, onChange, disabled }) => (
-    <label className="flex items-center gap-2 text-sm cursor-pointer">
-      <input
+  lookup: (props) => {
+    const { field, value, onChange, disabled } = props;
+    return (
+      <Select
         id={field.key}
-        type="checkbox"
-        checked={value === true}
+        {...ariaState(props)}
+        value={typeof value === 'string' || typeof value === 'number' ? value : ''}
+        required={field.required}
         disabled={disabled}
-        onChange={(event) => onChange(event.target.checked)}
-        className="rounded border-input text-primary focus:ring-ring"
-      />
-      {field.label}
-    </label>
-  ),
+        onChange={(event) => onChange(event.target.value)}
+      >
+        <option value="">Select {field.label.toLowerCase()}</option>
+        {(field.options ?? []).map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </Select>
+    );
+  },
+  entity_lookup: (props) => {
+    const { field, value, onChange, disabled } = props;
+    return (
+      <Select
+        id={field.key}
+        {...ariaState(props)}
+        value={typeof value === 'string' || typeof value === 'number' ? value : ''}
+        required={field.required}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.value)}
+      >
+        <option value="">Select {field.label.toLowerCase()}</option>
+        {(field.options ?? []).map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </Select>
+    );
+  },
+  checkbox: (props) => {
+    const { field, value, onChange, disabled } = props;
+    return (
+      <label className="flex items-center gap-2 text-sm cursor-pointer">
+        <input
+          id={field.key}
+          {...ariaState(props)}
+          type="checkbox"
+          checked={value === true}
+          disabled={disabled}
+          onChange={(event) => onChange(event.target.checked)}
+          className="rounded border-input text-primary focus:ring-ring"
+        />
+        {field.label}
+      </label>
+    );
+  },
   notice: ({ field }) => (
     <div className="rounded-xl border border-primary/25 bg-primary/5 p-4 text-xs sm:text-sm text-foreground flex items-start gap-3">
       <div className="p-2 rounded-lg bg-primary/10 text-primary shrink-0 mt-0.5">

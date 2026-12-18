@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useLov } from '@/features/lov';
 import { useAuth } from '@/features/auth/AuthContext';
 import { apiFetch } from '@/lib/api';
@@ -6,6 +6,8 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { useToast } from '@/components/ui/toast';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { formatDateTime } from '@/lib/format';
 import { applyCalculatedFields, computeCalculatedFieldValue } from './calculations';
 import {
   Calendar,
@@ -33,6 +35,7 @@ import { FormLayoutShell } from './components/FormLayoutShell';
 import { FormReviewSummary } from './components/FormReviewSummary';
 import {
   buildFormSteps,
+  errorRootKey,
   errorsByStep,
   isSectionRenderable,
   resolveLayout,
@@ -40,6 +43,13 @@ import {
 } from './layout';
 import type { FormStep } from './layout';
 import type { FormSection } from './types';
+import {
+  FIELD_INVALID_ATTRIBUTE,
+  FIELD_PATH_ATTRIBUTE,
+  fieldDomId,
+  focusFieldByPath,
+} from './fieldFocus';
+import { clearFormDraft, readFormDraft, writeFormDraft } from './formDraftStorage';
 
 const SECTION_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
   'intake-notice': Clock,
@@ -57,6 +67,11 @@ interface FormRendererOptions {
   submitLabel?: string;
   fieldAccess?: StagePermissions;
   submitChangedFieldsOnly?: boolean;
+  /**
+   * Keeps unsent answers in this tab's session storage under this key, so a reload or an
+   * accidental navigation does not lose them. Include the user id; omit for edit flows.
+   */
+  draftStorageKey?: string;
 }
 
 type FormRendererProps = FormRendererOptions &
@@ -252,6 +267,7 @@ function Field({
   path,
   activePins,
   allRootFields,
+  errors,
   hideLabel = false,
 }: {
   field: FormField;
@@ -262,12 +278,30 @@ function Field({
   path: string;
   activePins: ProjectPin[];
   allRootFields: FormField[];
+  /** Errors the user has been shown, by value path. */
+  errors: ReadonlyMap<string, string>;
   hideLabel?: boolean;
 }) {
   const renderer = fieldRegistry[field.type];
   const state = evaluation.fields[path];
   const canEditStructure = state.enabled;
   if (!state.visible) return null;
+  const domId = fieldDomId(path, field.key);
+  const error = errors.get(path);
+  const errorId = `${domId}-error`;
+  const errorMessage = error ? (
+    <p
+      id={errorId}
+      className="mt-1.5 flex items-start gap-1 text-[11px] font-medium text-destructive"
+    >
+      <AlertCircle className="mt-px h-3 w-3 shrink-0" aria-hidden="true" />
+      <span>{error}</span>
+    </p>
+  ) : null;
+  const wrapperAttributes = {
+    [FIELD_PATH_ATTRIBUTE]: path,
+    [FIELD_INVALID_ATTRIBUTE]: error ? 'true' : undefined,
+  };
   if (field.type === 'repeater') {
     const rows = Array.isArray(value) ? value : [];
     const rowFields = field.rowFields ?? [];
@@ -279,39 +313,45 @@ function Field({
       );
     if (resolveRepeaterDisplay(field) === 'table') {
       return (
-        <RepeaterTable
-          field={field}
-          rows={rows}
-          canEdit={canEditStructure}
-          required={state.required}
-          onAddRow={() => onChange([...rows, getInitialFieldValues(rowFields, {})])}
-          onRemoveRow={(index) => onChange(rows.filter((_, rowIndex) => rowIndex !== index))}
-          isColumnVisible={(rowField) =>
-            rows.some((_, index) => evaluation.fields[`${path}[${index}].${rowField.key}`]?.visible)
-          }
-          isColumnRequired={(rowField) =>
-            rows.some(
-              (_, index) => evaluation.fields[`${path}[${index}].${rowField.key}`]?.required,
-            ) || Boolean(rowField.required)
-          }
-          renderCell={(rowField, index) => (
-            <Field
-              field={rowField}
-              value={rows[index][rowField.key]}
-              values={{ ...values, ...rows[index] }}
-              evaluation={evaluation}
-              path={`${path}[${index}].${rowField.key}`}
-              activePins={activePins}
-              allRootFields={allRootFields}
-              hideLabel
-              onChange={(nextValue) => updateCell(index, rowField.key, nextValue)}
-            />
-          )}
-        />
+        <div className="col-span-full space-y-1.5" {...wrapperAttributes}>
+          <RepeaterTable
+            field={field}
+            rows={rows}
+            canEdit={canEditStructure}
+            required={state.required}
+            onAddRow={() => onChange([...rows, getInitialFieldValues(rowFields, {})])}
+            onRemoveRow={(index) => onChange(rows.filter((_, rowIndex) => rowIndex !== index))}
+            isColumnVisible={(rowField) =>
+              rows.some(
+                (_, index) => evaluation.fields[`${path}[${index}].${rowField.key}`]?.visible,
+              )
+            }
+            isColumnRequired={(rowField) =>
+              rows.some(
+                (_, index) => evaluation.fields[`${path}[${index}].${rowField.key}`]?.required,
+              ) || Boolean(rowField.required)
+            }
+            renderCell={(rowField, index) => (
+              <Field
+                field={rowField}
+                value={rows[index][rowField.key]}
+                values={{ ...values, ...rows[index] }}
+                evaluation={evaluation}
+                path={`${path}[${index}].${rowField.key}`}
+                activePins={activePins}
+                allRootFields={allRootFields}
+                errors={errors}
+                hideLabel
+                onChange={(nextValue) => updateCell(index, rowField.key, nextValue)}
+              />
+            )}
+          />
+          {errorMessage}
+        </div>
       );
     }
     return (
-      <div className="col-span-full space-y-4 pt-2">
+      <div className="col-span-full space-y-4 pt-2" {...wrapperAttributes}>
         <div className="flex items-center justify-between pb-1 border-b border-border/40">
           <div>
             <p className="text-xs font-bold uppercase tracking-wider text-foreground">
@@ -366,6 +406,7 @@ function Field({
                     path={`${path}[${index}].${rowField.key}`}
                     activePins={activePins}
                     allRootFields={allRootFields}
+                    errors={errors}
                     onChange={(nextValue) => updateCell(index, rowField.key, nextValue)}
                   />
                 ))}
@@ -373,9 +414,10 @@ function Field({
             </div>
           ))}
         </div>
-        {state.required && rows.length < (field.minRows ?? 1) && (
-          <p className="text-xs text-destructive">Add at least {field.minRows ?? 1} row.</p>
-        )}
+        {errorMessage ??
+          (state.required && rows.length < (field.minRows ?? 1) && (
+            <p className="text-xs text-destructive">Add at least {field.minRows ?? 1} row.</p>
+          ))}
       </div>
     );
   }
@@ -417,9 +459,6 @@ function Field({
         values,
       )
     : value;
-  // Repeater cells share a field key across rows; derive a unique DOM id from the value path.
-  const domId = path === field.key ? field.key : path.replace(/[^A-Za-z0-9_-]/g, '_');
-
   return (
     <div
       className={
@@ -427,6 +466,7 @@ function Field({
           ? 'col-span-full'
           : ''
       }
+      {...wrapperAttributes}
     >
       {field.type !== 'notice' && field.type !== 'heading' && (
         <label
@@ -446,7 +486,10 @@ function Field({
         value: displayedValue,
         disabled: !state.enabled || isCalculated,
         onChange,
+        invalid: Boolean(error),
+        describedBy: error ? errorId : undefined,
       })}
+      {errorMessage}
       {isCalculated && (
         <p className="mt-1 text-[11px] text-muted-foreground">
           Auto-calculated ({field.calculation!.operation}:{' '}
@@ -612,6 +655,7 @@ export function FormRenderer(props: FormRendererProps) {
     fieldAccess,
     submitChangedFieldsOnly = false,
     validationOnly = false,
+    draftStorageKey,
   } = props;
   const { getActiveItems } = useLov();
   const { currentUser } = useAuth();
@@ -626,11 +670,82 @@ export function FormRenderer(props: FormRendererProps) {
   const [initialValuesSnapshot] = useState(() =>
     applyCalculatedFields(definition, getInitialValues(definition, initialValues)),
   );
-  const [values, setValues] = useState<FormValues>(initialValuesSnapshot);
-  const [validationErrors, setValidationErrors] = useState<string[]>([]);
+  const draftKey = validationOnly ? undefined : draftStorageKey;
+  const [restoredDraft] = useState(() => {
+    const draft = draftKey ? readFormDraft(draftKey) : null;
+    if (!draft) return null;
+    const restored = applyCalculatedFields(
+      definition,
+      getInitialValues(definition, { ...initialValues, ...draft.values }),
+    );
+    // A draft identical to what the form opens with is nothing to announce.
+    return JSON.stringify(restored) === JSON.stringify(initialValuesSnapshot)
+      ? null
+      : { values: restored, savedAt: draft.savedAt };
+  });
+  const [values, setValues] = useState<FormValues>(
+    () => restoredDraft?.values ?? initialValuesSnapshot,
+  );
+  const [draftRestoredAt, setDraftRestoredAt] = useState<string | null>(
+    restoredDraft?.savedAt ?? null,
+  );
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
+  // Field errors come live from the evaluation, so fixing one field clears only its own error.
+  // They stay hidden until the user tries to submit (all) or to leave a wizard step (that step).
+  const [revealAllErrors, setRevealAllErrors] = useState(false);
+  const [revealedRoots, setRevealedRoots] = useState<ReadonlySet<string>>(() => new Set());
+  // Problems not tied to one field's value: budget policy checks and server responses.
+  const [extraErrors, setExtraErrors] = useState<Array<{ path?: string; message: string }>>([]);
   const [submitting, setSubmitting] = useState(false);
   const [validationTested, setValidationTested] = useState(false);
   const [failedSubmitCount, setFailedSubmitCount] = useState(0);
+  const formRef = useRef<HTMLFormElement>(null);
+  const submittedRef = useRef(false);
+  const focusTargetRef = useRef<string | null>(null);
+  const [focusRequest, setFocusRequest] = useState(0);
+  const isDirty = useMemo(
+    () => JSON.stringify(values) !== JSON.stringify(initialValuesSnapshot),
+    [values, initialValuesSnapshot],
+  );
+
+  useEffect(() => {
+    if (!draftKey || !isDirty || submittedRef.current) return;
+    const timer = window.setTimeout(() => writeFormDraft(draftKey, values), 400);
+    return () => window.clearTimeout(timer);
+  }, [draftKey, isDirty, values]);
+
+  useEffect(() => {
+    if (validationOnly || !isDirty) return;
+    const warnBeforeLeaving = (event: BeforeUnloadEvent) => {
+      if (!submittedRef.current) event.preventDefault();
+    };
+    window.addEventListener('beforeunload', warnBeforeLeaving);
+    return () => window.removeEventListener('beforeunload', warnBeforeLeaving);
+  }, [validationOnly, isDirty]);
+
+  // The field may sit on a step the layout is still switching to, so retry briefly.
+  useEffect(() => {
+    const path = focusTargetRef.current;
+    if (!path) return;
+    let attempts = 0;
+    let timer: number | undefined;
+    const attempt = () => {
+      if (focusFieldByPath(formRef.current, path)) {
+        focusTargetRef.current = null;
+        return;
+      }
+      attempts += 1;
+      if (attempts < 10) timer = window.setTimeout(attempt, 30);
+    };
+    attempt();
+    return () => window.clearTimeout(timer);
+  }, [focusRequest]);
+
+  const requestFocus = (path: string | undefined) => {
+    if (!path) return;
+    focusTargetRef.current = path;
+    setFocusRequest((count) => count + 1);
+  };
 
   useEffect(() => {
     onValuesChange?.(values);
@@ -795,6 +910,23 @@ export function FormRenderer(props: FormRendererProps) {
     })),
   };
   const evaluation = evaluateFormState(resolvedDefinition, values, fieldAccess);
+  const layout = resolveLayout(resolvedDefinition);
+  const steps =
+    layout.mode === 'single_page' ? [] : buildFormSteps(resolvedDefinition.sections, evaluation);
+  const stepErrors = errorsByStep(steps, evaluation.errors);
+  const fieldErrors = new Map<string, string>();
+  for (const error of evaluation.errors) {
+    if (
+      (revealAllErrors || revealedRoots.has(errorRootKey(error.path))) &&
+      !fieldErrors.has(error.path)
+    ) {
+      fieldErrors.set(error.path, error.message);
+    }
+  }
+  const summaryErrors: Array<{ path?: string; message: string }> = [
+    ...(revealAllErrors ? evaluation.errors : []),
+    ...extraErrors,
+  ];
 
   const updateValue = (key: string, value: FormValues[string]) => {
     const allRootFields = definition.sections.flatMap((section) => section.fields);
@@ -889,14 +1021,14 @@ export function FormRenderer(props: FormRendererProps) {
       return applyCalculatedFields(definition, next);
     });
     setValidationTested(false);
-    setValidationErrors([]);
+    setExtraErrors([]);
   };
 
   const allRootFields = definition.sections.flatMap((section) => section.fields);
 
   const submitForm = async () => {
     if (submitting || submitDisabled) return;
-    const errors = evaluation.errors.map((error) => error.message);
+    const budgetErrors: Array<{ path: string; message: string }> = [];
     for (const field of allRootFields) {
       if (
         field.dataSource?.kind === 'entity' &&
@@ -914,20 +1046,33 @@ export function FormRenderer(props: FormRendererProps) {
         const itemRemaining = budgetItem.remainingBudget ?? budgetItem.totalCost;
         const requestedCharge = resolveBudgetChargeAmount(field, budgetItem, values, allRootFields);
         if (requestedCharge > itemRemaining) {
-          errors.push(
-            `Requested cost ₱${formatCurrency(requestedCharge)} exceeds remaining budget ₱${formatCurrency(itemRemaining)} for ${budgetItem.budgetId} (${budgetItem.description}).`,
-          );
+          budgetErrors.push({
+            path: field.key,
+            message: `Requested cost ₱${formatCurrency(requestedCharge)} exceeds remaining budget ₱${formatCurrency(itemRemaining)} for ${budgetItem.budgetId} (${budgetItem.description}).`,
+          });
         }
       }
     }
-    setValidationErrors(errors);
-    if (errors.length > 0) setFailedSubmitCount((count) => count + 1);
+    setExtraErrors(budgetErrors);
+    setRevealAllErrors(true);
+    const errorCount = evaluation.errors.length + budgetErrors.length;
+    if (errorCount > 0) {
+      setFailedSubmitCount((count) => count + 1);
+      // The layout opens the first step with problems; focus follows to its first field.
+      const firstFieldError =
+        layout.mode === 'single_page' ? evaluation.errors[0] : stepErrors.flat()[0];
+      requestFocus(firstFieldError?.path ?? budgetErrors[0]?.path);
+    }
     if (props.validationOnly) {
       setValidationTested(true);
       return;
     }
-    if (errors.length > 0) {
-      toastError(errors[0] || 'Please complete all required fields.');
+    if (errorCount > 0) {
+      toastError(
+        errorCount === 1
+          ? (evaluation.errors[0] ?? budgetErrors[0]).message
+          : `${errorCount} fields need attention before you can submit.`,
+      );
       return;
     }
     setSubmitting(true);
@@ -947,10 +1092,13 @@ export function FormRenderer(props: FormRendererProps) {
           )
         : evaluation.submissionValues;
       await props.onSubmit(submittedValues);
-      setValidationErrors([]);
+      submittedRef.current = true;
+      if (draftKey) clearFormDraft(draftKey);
+      setDraftRestoredAt(null);
+      setExtraErrors([]);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Submission failed.';
-      setValidationErrors([message]);
+      setExtraErrors([{ message }]);
       toastError(message);
     } finally {
       setSubmitting(false);
@@ -1040,6 +1188,7 @@ export function FormRenderer(props: FormRendererProps) {
               path={field.key}
               activePins={activePins}
               allRootFields={allRootFields}
+              errors={fieldErrors}
               onChange={(value) => updateValue(field.key, value)}
             />
           ))}
@@ -1053,26 +1202,43 @@ export function FormRenderer(props: FormRendererProps) {
       <div className="flex items-center gap-3 w-full sm:w-auto">
         <div
           className={`p-2.5 rounded-xl shrink-0 ${
-            validationErrors.length > 0
+            summaryErrors.length > 0
               ? 'bg-destructive/15 text-destructive'
               : 'bg-primary/10 text-primary'
           }`}
         >
-          {validationErrors.length > 0 ? (
+          {summaryErrors.length > 0 ? (
             <AlertCircle className="h-5 w-5" />
           ) : (
             <Info className="h-5 w-5" />
           )}
         </div>
         <div className="space-y-0.5 text-xs" role={validationOnly ? 'status' : undefined}>
-          {validationErrors.length > 0 ? (
+          {summaryErrors.length > 0 ? (
             <>
               <p className="font-semibold text-destructive">
-                {validationErrors.length === 1
+                {summaryErrors.length === 1
                   ? '1 field needs attention'
-                  : `${validationErrors.length} fields need attention`}
+                  : `${summaryErrors.length} fields need attention`}
               </p>
-              <p className="text-muted-foreground">{validationErrors[0]}</p>
+              <ul className="space-y-0.5 text-muted-foreground">
+                {summaryErrors.slice(0, 3).map((error, index) => (
+                  <li key={`${error.path ?? ''}:${index}`}>
+                    {error.path ? (
+                      <button
+                        type="button"
+                        onClick={() => requestFocus(error.path)}
+                        className="text-left underline-offset-2 hover:text-foreground hover:underline"
+                      >
+                        {error.message}
+                      </button>
+                    ) : (
+                      error.message
+                    )}
+                  </li>
+                ))}
+                {summaryErrors.length > 3 && <li>…and {summaryErrors.length - 3} more</li>}
+              </ul>
             </>
           ) : (
             <>
@@ -1112,10 +1278,15 @@ export function FormRenderer(props: FormRendererProps) {
     </div>
   );
 
-  const layout = resolveLayout(resolvedDefinition);
-  const steps =
-    layout.mode === 'single_page' ? [] : buildFormSteps(resolvedDefinition.sections, evaluation);
-  const stepErrors = errorsByStep(steps, evaluation.errors);
+  const discardDraft = () => {
+    if (draftKey) clearFormDraft(draftKey);
+    setValues(initialValuesSnapshot);
+    setDraftRestoredAt(null);
+    setRevealAllErrors(false);
+    setRevealedRoots(new Set());
+    setExtraErrors([]);
+    setConfirmDiscardOpen(false);
+  };
 
   const renderStep = (step: FormStep) => (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
@@ -1136,13 +1307,44 @@ export function FormRenderer(props: FormRendererProps) {
 
   return (
     <form
-      noValidate={validationOnly}
+      ref={formRef}
+      // Required and policy checks run in submitForm and show inline; native bubbles would
+      // fire first, one at a time, and cannot reach fields on a hidden step.
+      noValidate
       onSubmit={(event) => {
         event.preventDefault();
         void submitForm();
       }}
       className="w-full space-y-6"
     >
+      {draftRestoredAt && (
+        <div
+          role="status"
+          className="flex flex-col gap-3 rounded-xl border border-primary/30 bg-primary/5 px-4 py-3 text-xs text-foreground sm:flex-row sm:items-center sm:justify-between"
+        >
+          <span>
+            We restored the answers you had not submitted yet (saved{' '}
+            {formatDateTime(draftRestoredAt)}).
+          </span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="shrink-0"
+            onClick={() => setConfirmDiscardOpen(true)}
+          >
+            Start over
+          </Button>
+        </div>
+      )}
+      <ConfirmDialog
+        open={confirmDiscardOpen}
+        onOpenChange={setConfirmDiscardOpen}
+        onConfirm={discardDraft}
+        title="Start over?"
+        description="This clears every answer on this form. It cannot be undone."
+        confirmText="Clear answers"
+      />
       {layout.mode === 'single_page' ? (
         <>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
@@ -1161,7 +1363,15 @@ export function FormRenderer(props: FormRendererProps) {
           renderReview={renderReview}
           footer={footer}
           failedSubmitCount={failedSubmitCount}
-          onStepBlocked={(message) => toastError(message)}
+          onStepBlocked={(message, blockedErrors) => {
+            toastError(message);
+            setRevealedRoots((current) => {
+              const next = new Set(current);
+              blockedErrors.forEach((error) => next.add(errorRootKey(error.path)));
+              return next;
+            });
+            requestFocus(blockedErrors[0]?.path);
+          }}
         />
       )}
 

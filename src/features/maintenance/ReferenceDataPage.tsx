@@ -46,7 +46,8 @@ import {
   ClipboardList,
 } from 'lucide-react';
 import { useToast } from '@/components/ui/toast';
-import { Dialog, ConfirmDialog } from '@/components/ui/dialog';
+import { Dialog } from '@/components/ui/dialog';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Pagination } from '@/components/ui/pagination';
 import { parseReferenceDataCsv, serializeReferenceDataCsv } from './referenceDataCsv';
 import { PinManagementPanel } from './PinManagementPanel';

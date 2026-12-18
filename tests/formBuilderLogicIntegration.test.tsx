@@ -155,7 +155,8 @@ describe('form builder data and logic', () => {
     expect(screen.getByText('Project Details')).toBeTruthy();
     expect(screen.getByText('Company-specific guidance')).toBeTruthy();
     fireEvent.click(test);
-    expect(screen.getByText('Purpose is required.')).toBeTruthy();
+    // Shown under the field and in the footer summary.
+    expect(screen.getAllByText('Purpose is required.')).toHaveLength(2);
     fireEvent.change(screen.getByLabelText(/Purpose/), { target: { value: 'Test visit' } });
     fireEvent.click(test);
     expect(screen.getByText('Validation passed')).toBeTruthy();

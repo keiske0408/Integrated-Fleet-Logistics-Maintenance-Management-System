@@ -354,6 +354,7 @@ export function PublishedTsrfForm({ onSubmit }: PublishedTsrfFormProps) {
               fieldAccess={intakePermissions}
               initialValues={intakeValues}
               onValuesChange={setIntakeValues}
+              draftStorageKey={currentUser?.id ? `tsrf-intake:${currentUser.id}` : undefined}
               submitDisabled={staleVersion}
               onSubmit={submit}
             />

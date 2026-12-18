@@ -25,7 +25,7 @@ interface FormLayoutShellProps {
   /** Incremented by the renderer each time a submit is blocked by errors. */
   failedSubmitCount: number;
   /** Notifies the user when the wizard blocks Next. */
-  onStepBlocked?: (message: string) => void;
+  onStepBlocked?: (message: string, errors: StepError[]) => void;
 }
 
 function scrollIntoViewSafe(element: HTMLElement | null) {
@@ -121,7 +121,7 @@ function WizardLayout({
     if (errors.length > 0) {
       setBlockedStep(activeIndex);
       setFlagErrors(true);
-      onStepBlocked?.(errors[0].message);
+      onStepBlocked?.(errors[0].message, errors);
       return;
     }
     const target = Math.min(activeIndex + 1, totalSteps - 1);
